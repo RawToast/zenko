@@ -1,0 +1,131 @@
+import * as fs from "fs"
+import * as path from "path"
+
+import { afterAll, describe, expect, test } from "bun:test"
+import ts from "typescript"
+
+import { generate, type GenerateOptions, type OpenAPISpec } from "../zenko"
+
+type Parser = { safeParse: (value: unknown) => { success: boolean } }
+type GeneratedModule = Record<string, Parser>
+
+const spec = {
+  openapi: "3.0.3",
+  info: { title: "Test", version: "1.0.0" },
+  paths: {},
+  components: {
+    schemas: {
+      Item: {
+        type: "object",
+        required: ["name"],
+        properties: {
+          status: { type: "string", enum: ['say "hi"', "back\\slash"] },
+          level: { type: "integer", enum: [1, 2, -3] },
+          flag: { type: "boolean", enum: [true, false] },
+          name: { type: "string", nullable: true },
+          box: { $ref: "#/components/schemas/Box" },
+        },
+      },
+      Quote: { type: "string", enum: ['say "hi"', "back\\slash"] },
+      Level: { type: "integer", enum: [1, 2, -3] },
+      Box: {
+        type: "object",
+        nullable: true,
+        properties: { size: { type: "number" } },
+      },
+      default: {
+        type: "object",
+        properties: { x: { type: "string" } },
+      },
+      string: { type: "string" },
+    },
+  },
+} as unknown as OpenAPISpec
+
+const tempDir = fs.mkdtempSync(path.join(import.meta.dir, ".generated-"))
+
+afterAll(() => {
+  fs.rmSync(tempDir, { recursive: true, force: true })
+})
+
+function writeGenerated(name: string, options?: GenerateOptions): string {
+  const file = path.join(tempDir, `${name}.ts`)
+  fs.writeFileSync(file, generate(spec, options))
+  return file
+}
+
+function typeErrors(file: string): string[] {
+  const program = ts.createProgram([file], {
+    strict: true,
+    noEmit: true,
+    skipLibCheck: true,
+    target: ts.ScriptTarget.ESNext,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+  })
+  return ts
+    .getPreEmitDiagnostics(program)
+    .map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"))
+}
+
+async function load(file: string): Promise<GeneratedModule> {
+  return (await import(file)) as GeneratedModule
+}
+
+function parses(parser: Parser | undefined, value: unknown): boolean {
+  if (!parser) throw new Error("schema was not exported")
+  return parser.safeParse(value).success
+}
+
+describe("schema escaping and OpenAPI 3.0 nullable", () => {
+  const file = writeGenerated("default-options")
+  const openEnumFile = writeGenerated("open-enums", { openEnums: true })
+
+  test("generated module typechecks", () => {
+    expect(typeErrors(file)).toEqual([])
+    expect(typeErrors(openEnumFile)).toEqual([])
+  })
+
+  test("string enum values keep their quotes and backslashes", async () => {
+    const { Item, Quote } = await load(file)
+    for (const parser of [Item, Quote]) {
+      const wrap = (v: string) => (parser === Item ? { name: "a", status: v } : v)
+      expect(parses(parser, wrap('say "hi"'))).toBe(true)
+      expect(parses(parser, wrap("back\\slash"))).toBe(true)
+      expect(parses(parser, wrap("backslash"))).toBe(false)
+    }
+  })
+
+  test("open enums keep escaped known values", async () => {
+    const { Quote } = await load(openEnumFile)
+    expect(parses(Quote, 'say "hi"')).toBe(true)
+    expect(parses(Quote, "anything else")).toBe(true)
+  })
+
+  test("numeric and boolean enums validate the original values", async () => {
+    const { Item, Level } = await load(file)
+    expect(parses(Item, { name: "a", level: 1 })).toBe(true)
+    expect(parses(Item, { name: "a", level: -3 })).toBe(true)
+    expect(parses(Item, { name: "a", level: "1" })).toBe(false)
+    expect(parses(Item, { name: "a", flag: false })).toBe(true)
+    expect(parses(Item, { name: "a", flag: "false" })).toBe(false)
+    expect(parses(Level, 2)).toBe(true)
+    expect(parses(Level, 4)).toBe(false)
+    expect(parses(Level, "2")).toBe(false)
+  })
+
+  test("nullable: true accepts null", async () => {
+    const { Item, Box } = await load(file)
+    expect(parses(Item, { name: null })).toBe(true)
+    expect(parses(Item, { name: "a", box: null })).toBe(true)
+    expect(parses(Item, { name: undefined })).toBe(false)
+    expect(parses(Box, null)).toBe(true)
+    expect(parses(Box, { size: 1 })).toBe(true)
+  })
+
+  test("reserved schema names are exported with an underscore prefix", async () => {
+    const generated = await load(file)
+    expect(parses(generated["_default"], { x: "a" })).toBe(true)
+    expect(parses(generated["_string"], "a")).toBe(true)
+  })
+})
