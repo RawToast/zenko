@@ -1,151 +1,21 @@
+import { execFileSync } from "child_process"
 import * as fs from "fs"
 import * as path from "path"
 
 import { afterAll, describe, expect, test } from "bun:test"
 import ts from "typescript"
 
+import { issue86JsonPath, schemaEdgeCasesYamlPath } from "@zenko/specs"
+
+import { parseYaml } from "../utils/yaml"
 import { generate, type GenerateOptions, type OpenAPISpec } from "../zenko"
 
 type Parser = { safeParse: (value: unknown) => { success: boolean } }
 type GeneratedModule = Record<string, Parser>
 
-const spec = {
-  openapi: "3.0.3",
-  info: { title: "Test", version: "1.0.0" },
-  paths: {
-    "/items": {
-      get: {
-        operationId: "listItems",
-        responses: {
-          "200": {
-            description: "ok",
-            content: {
-              "application/json": {
-                schema: {
-                  type: "array",
-                  items: { $ref: "#/components/schemas/Plain" },
-                  nullable: true,
-                },
-              },
-            },
-          },
-          "400": {
-            description: "bad request",
-            content: {
-              "application/json": {
-                schema: {
-                  type: "array",
-                  items: { $ref: "#/components/schemas/Extra" },
-                  nullable: true,
-                },
-              },
-            },
-          },
-        },
-      },
-    },
-    "/count": {
-      get: {
-        operationId: "getCount",
-        responses: {
-          "200": {
-            description: "ok",
-            content: {
-              "text/plain": { schema: { type: "integer", enum: [1, 2] } },
-            },
-          },
-        },
-      },
-    },
-  },
-  components: {
-    schemas: {
-      Item: {
-        type: "object",
-        required: ["name"],
-        properties: {
-          status: { type: "string", enum: ['say "hi"', "back\\slash"] },
-          level: { type: "integer", enum: [1, 2, -3] },
-          flag: { type: "boolean", enum: [true, false] },
-          name: { type: "string", nullable: true },
-          box: { $ref: "#/components/schemas/Box" },
-          'quoted "key"': { type: "string" },
-        },
-      },
-      Quote: { type: "string", enum: ['say "hi"', "back\\slash"] },
-      Level: { type: "integer", enum: [1, 2, -3] },
-      Box: {
-        type: "object",
-        nullable: true,
-        properties: { size: { type: "number" } },
-      },
-      default: {
-        type: "object",
-        properties: { x: { type: "string" } },
-      },
-      string: { type: "string" },
-      "report-1-day": { type: "string" },
-      Tagged: {
-        allOf: [
-          { type: "object", properties: { id: { type: "integer" } } },
-          {
-            type: "object",
-            nullable: true,
-            properties: { tag: { type: "string" } },
-          },
-        ],
-      },
-      Plain: { type: "object", properties: { id: { type: "integer" } } },
-      Extra: { type: "object", properties: { note: { type: "string" } } },
-      Merged: {
-        allOf: [
-          { $ref: "#/components/schemas/Plain", nullable: true },
-          { $ref: "#/components/schemas/Extra" },
-        ],
-      },
-      Shape: { type: "object", enum: [{ key: 1 }, { key: 2 }] },
-      Cat: {
-        type: "object",
-        nullable: true,
-        required: ["kind"],
-        properties: { kind: { type: "string", enum: ["cat"] } },
-      },
-      Dog: {
-        type: "object",
-        required: ["kind"],
-        properties: { kind: { type: "string", enum: ["dog"] } },
-      },
-      Pet: {
-        oneOf: [
-          { $ref: "#/components/schemas/Cat" },
-          { $ref: "#/components/schemas/Dog" },
-        ],
-        discriminator: { propertyName: "kind" },
-      },
-      NestedCat: { allOf: [{ $ref: "#/components/schemas/Cat" }] },
-      NestedPet: {
-        oneOf: [
-          { $ref: "#/components/schemas/NestedCat" },
-          { $ref: "#/components/schemas/Dog" },
-        ],
-        discriminator: { propertyName: "kind" },
-      },
-      State: { type: "string", nullable: true, enum: ["ready", null] },
-      "Legacy-Status": { type: "integer" },
-      LegacyStatus: { type: "string" },
-      async: { type: "string" },
-      int: { type: "integer" },
-      _default: { type: "integer" },
-      Refs: {
-        type: "object",
-        properties: {
-          plain: { $ref: "#/components/schemas/_default" },
-          reserved: { $ref: "#/components/schemas/default" },
-        },
-      },
-    },
-  },
-} as unknown as OpenAPISpec
+const spec = parseYaml(
+  fs.readFileSync(schemaEdgeCasesYamlPath, "utf8")
+) as OpenAPISpec
 
 const tempDir = fs.mkdtempSync(path.join(import.meta.dir, ".generated-"))
 
@@ -184,6 +54,31 @@ function parses(parser: Parser | undefined, value: unknown): boolean {
   if (!parser) throw new Error("schema was not exported")
   return parser.safeParse(value).success
 }
+
+describe("issue #86 spec through the CLI", () => {
+  const file = path.join(tempDir, "issue-86.ts")
+  execFileSync("bun", [
+    "run",
+    path.join(import.meta.dir, "../cli.ts"),
+    issue86JsonPath,
+    file,
+  ])
+
+  test("generated file typechecks", () => {
+    expect(typeErrors(file)).toEqual([])
+  })
+
+  test("validates the values from the issue", async () => {
+    const generated = await load(file)
+    const { Item } = generated
+    expect(parses(Item, { name: "a", level: 1 })).toBe(true)
+    expect(parses(Item, { name: "a", level: "1" })).toBe(false)
+    expect(parses(Item, { name: null })).toBe(true)
+    expect(parses(Item, { name: "a", status: 'say "hi"' })).toBe(true)
+    expect(parses(Item, { name: "a", status: "back\\slash" })).toBe(true)
+    expect(parses(generated["_default"], { x: "a" })).toBe(true)
+  })
+})
 
 describe("schema escaping and OpenAPI 3.0 nullable", () => {
   const file = writeGenerated("default-options")
@@ -252,6 +147,17 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
     expect(parses(Tagged, null)).toBe(false)
   })
 
+  test("allOf with a nullable part keeps merge semantics", async () => {
+    const { MergedDefaults } = await load(file)
+    const result = MergedDefaults?.safeParse({}) as {
+      success: boolean
+      data?: unknown
+    }
+    expect(result.success).toBe(true)
+    expect(result.data).toEqual({ name: "second" })
+    expect(parses(MergedDefaults, null)).toBe(false)
+  })
+
   test("$ref siblings are ignored, so allOf still merges", async () => {
     const { Merged } = await load(file)
     expect(parses(Merged, { id: 1, note: "n" })).toBe(true)
@@ -259,8 +165,8 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
   })
 
   test("a nullable discriminated union option still validates", async () => {
-    const { Pet, NestedPet } = await load(file)
-    for (const parser of [Pet, NestedPet]) {
+    const { Pet, NestedPet, InheritedPet } = await load(file)
+    for (const parser of [Pet, NestedPet, InheritedPet]) {
       expect(parses(parser, { kind: "cat" })).toBe(true)
       expect(parses(parser, { kind: "dog" })).toBe(true)
       expect(parses(parser, { kind: "bird" })).toBe(false)

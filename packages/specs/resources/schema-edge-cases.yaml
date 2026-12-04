@@ -1,0 +1,220 @@
+# Edge cases from issue #86 and its review: escaping, non-string enums,
+# schema names that are not identifiers, and OpenAPI 3.0 nullable.
+openapi: 3.0.3
+info:
+  title: Schema edge cases
+  version: 1.0.0
+paths:
+  /items:
+    get:
+      operationId: listItems
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Plain"
+                nullable: true
+        "400":
+          description: bad request
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Extra"
+                nullable: true
+  /count:
+    get:
+      operationId: getCount
+      responses:
+        "200":
+          description: ok
+          content:
+            text/plain:
+              schema:
+                type: integer
+                enum:
+                  - 1
+                  - 2
+components:
+  schemas:
+    Item:
+      type: object
+      required:
+        - name
+      properties:
+        status:
+          type: string
+          enum:
+            - 'say "hi"'
+            - back\slash
+        level:
+          type: integer
+          enum:
+            - 1
+            - 2
+            - -3
+        flag:
+          type: boolean
+          enum:
+            - true
+            - false
+        name:
+          type: string
+          nullable: true
+        box:
+          $ref: "#/components/schemas/Box"
+        'quoted "key"':
+          type: string
+    Quote:
+      type: string
+      enum:
+        - 'say "hi"'
+        - back\slash
+    Level:
+      type: integer
+      enum:
+        - 1
+        - 2
+        - -3
+    Box:
+      type: object
+      nullable: true
+      properties:
+        size:
+          type: number
+    default:
+      type: object
+      properties:
+        x:
+          type: string
+    string:
+      type: string
+    report-1-day:
+      type: string
+    Tagged:
+      allOf:
+        - type: object
+          properties:
+            id:
+              type: integer
+        - type: object
+          nullable: true
+          properties:
+            tag:
+              type: string
+    Plain:
+      type: object
+      properties:
+        id:
+          type: integer
+    Extra:
+      type: object
+      properties:
+        note:
+          type: string
+    Merged:
+      allOf:
+        - $ref: "#/components/schemas/Plain"
+          nullable: true
+        - $ref: "#/components/schemas/Extra"
+    Shape:
+      type: object
+      enum:
+        - key: 1
+        - key: 2
+    Cat:
+      type: object
+      nullable: true
+      required:
+        - kind
+      properties:
+        kind:
+          type: string
+          enum:
+            - cat
+    Dog:
+      type: object
+      required:
+        - kind
+      properties:
+        kind:
+          type: string
+          enum:
+            - dog
+    Pet:
+      oneOf:
+        - $ref: "#/components/schemas/Cat"
+        - $ref: "#/components/schemas/Dog"
+      discriminator:
+        propertyName: kind
+    NestedCat:
+      allOf:
+        - $ref: "#/components/schemas/Cat"
+    NestedPet:
+      oneOf:
+        - $ref: "#/components/schemas/NestedCat"
+        - $ref: "#/components/schemas/Dog"
+      discriminator:
+        propertyName: kind
+    State:
+      type: string
+      nullable: true
+      enum:
+        - ready
+        - null
+    Legacy-Status:
+      type: integer
+    LegacyStatus:
+      type: string
+    async:
+      type: string
+    int:
+      type: integer
+    _default:
+      type: integer
+    Refs:
+      type: object
+      properties:
+        plain:
+          $ref: "#/components/schemas/_default"
+        reserved:
+          $ref: "#/components/schemas/default"
+    NullableDefaults:
+      type: object
+      nullable: true
+      properties:
+        name:
+          type: string
+          default: first
+    OverrideDefaults:
+      type: object
+      properties:
+        name:
+          type: string
+          default: second
+    MergedDefaults:
+      allOf:
+        - $ref: "#/components/schemas/NullableDefaults"
+        - $ref: "#/components/schemas/OverrideDefaults"
+    InheritedCat:
+      allOf:
+        - $ref: "#/components/schemas/NullableDefaults"
+        - type: object
+          required:
+            - kind
+          properties:
+            kind:
+              type: string
+              enum:
+                - cat
+    InheritedPet:
+      oneOf:
+        - $ref: "#/components/schemas/InheritedCat"
+        - $ref: "#/components/schemas/Dog"
+      discriminator:
+        propertyName: kind

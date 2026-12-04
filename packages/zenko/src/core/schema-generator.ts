@@ -87,24 +87,8 @@ function buildNamedZodType(
     return buildEnum(schema.enum)
   }
 
-  // Handle allOf schemas
   if (schema.allOf && Array.isArray(schema.allOf)) {
-    const allOfSchemas = buildAllOfSchemas(schema)
-    const allOfParts = allOfSchemas.map((part: any) =>
-      getZodTypeFromSchema(part, options, nameMap, schemaRegistry, name)
-    )
-    if (allOfParts.length === 0) return "z.object({})"
-    if (allOfParts.length === 1) return allOfParts[0] ?? "z.object({})"
-    const shouldMerge = allOfSchemas.every((part: any) =>
-      isObjectSchema(part, schemaRegistry)
-    )
-    const joinMethod = shouldMerge ? "merge" : "and"
-    const first = allOfParts[0]
-    const rest = allOfParts
-      .slice(1)
-      .map((part: string) => `.${joinMethod}(${part})`)
-      .join("")
-    return `${first}${rest}`
+    return buildAllOf(schema, options, nameMap, schemaRegistry, name)
   }
 
   if (schema.type === "object" || schema.properties) {
@@ -160,27 +144,69 @@ function isNullableSchema(schema: any): boolean {
 }
 
 /**
- * Whether a schema, following $refs and allOf parts, generates a nullable
- * Zod type somewhere, which makes it unusable as a discriminated union option.
+ * Whether the Zod type generated for a schema is ZodNullable at the top
+ * level: it is nullable itself, or it is an allOf whose parts all are.
  */
-function containsNullable(
+function generatesNullable(
   schema: any,
   schemaRegistry?: Record<string, unknown>,
-  visited = new Set<string>()
+  visited: ReadonlySet<string> = new Set()
 ): boolean {
   if (schema?.$ref) {
     const refName = extractRefName(schema.$ref)
     if (visited.has(refName)) return false
-    visited.add(refName)
-    return containsNullable(schemaRegistry?.[refName], schemaRegistry, visited)
+    return generatesNullable(
+      schemaRegistry?.[refName],
+      schemaRegistry,
+      new Set([...visited, refName])
+    )
   }
   if (isNullableSchema(schema)) return true
+  if (!Array.isArray(schema?.allOf)) return false
+  const parts = buildAllOfSchemas(schema)
   return (
-    Array.isArray(schema?.allOf) &&
-    schema.allOf.some((part: unknown) =>
-      containsNullable(part, schemaRegistry, visited)
-    )
+    parts.length > 0 &&
+    parts.every((part) => generatesNullable(part, schemaRegistry, visited))
   )
+}
+
+/**
+ * Builds an allOf. `(A | null) & B` only admits null when every part does, so
+ * nullable parts are unwrapped before joining and the result is nullable
+ * only when all parts are. Object parts are merged, so later defaults win.
+ */
+function buildAllOf(
+  schema: any,
+  options: SchemaOptions,
+  nameMap?: Map<string, string>,
+  schemaRegistry?: Record<string, unknown>,
+  currentSchemaName?: string
+): string {
+  const allOfSchemas = buildAllOfSchemas(schema)
+  const toZod = (part: any) =>
+    getZodTypeFromSchema(
+      part,
+      options,
+      nameMap,
+      schemaRegistry,
+      currentSchemaName
+    )
+  if (allOfSchemas.length === 0) return "z.object({})"
+  if (allOfSchemas.length === 1) return toZod(allOfSchemas[0])
+
+  const nullableParts = allOfSchemas.map((part) =>
+    generatesNullable(part, schemaRegistry)
+  )
+  const allOfParts = allOfSchemas.map((part, index) =>
+    nullableParts[index] ? `${toZod(part)}.unwrap()` : toZod(part)
+  )
+  const shouldMerge = allOfSchemas.every((part: any) =>
+    isObjectSchema(part, schemaRegistry)
+  )
+  const joinMethod = shouldMerge ? "merge" : "and"
+  const [first, ...rest] = allOfParts
+  const joined = `${first}${rest.map((part) => `.${joinMethod}(${part})`).join("")}`
+  return nullableParts.every(Boolean) ? `${joined}.nullable()` : joined
 }
 
 function applyNullable(zodType: string, schema: any): string {
@@ -353,8 +379,6 @@ function isObjectSchema(
 ): boolean {
   const resolvedSchema = resolveRefSchema(schema, schemaRegistry)
   if (!resolvedSchema) return false
-  // A nullable schema generates ZodNullable, which `.merge()` rejects.
-  if (isNullableSchema(resolvedSchema)) return false
   if (resolvedSchema.allOf && Array.isArray(resolvedSchema.allOf)) {
     const allOfSchemas = buildAllOfSchemas(resolvedSchema)
     return allOfSchemas.every((part: any) =>
@@ -573,12 +597,7 @@ function buildZodDiscriminatedUnion(
 
   if (unionParts.length === 0) return "z.unknown()"
   if (unionParts.length === 1) return unionParts[0] ?? "z.unknown()"
-  // z.discriminatedUnion needs object options; nullable options are not.
-  const hasNullableOption = [
-    ...schemas,
-    ...Array.from(mapping?.values() ?? [], (entry) => ({ $ref: entry.ref })),
-  ].some((part) => containsNullable(part, schemaRegistry))
-  if (hasUnmapped || hasNullableOption) {
+  if (hasUnmapped) {
     return `z.union([${unionParts.join(", ")}])`
   }
   return `z.discriminatedUnion(${JSON.stringify(discriminator)}, [${unionParts.join(", ")}])`
@@ -672,30 +691,14 @@ function buildZodType(
     return `${baseType}.refine((value) => !${notType}.safeParse(value).success, { message: "Value must not match schema" })`
   }
 
-  // Handle allOf schemas
   if (schema.allOf && Array.isArray(schema.allOf)) {
-    const allOfSchemas = buildAllOfSchemas(schema)
-    const allOfParts = allOfSchemas.map((part: any) =>
-      getZodTypeFromSchema(
-        part,
-        options,
-        nameMap,
-        schemaRegistry,
-        currentSchemaName
-      )
+    return buildAllOf(
+      schema,
+      options,
+      nameMap,
+      schemaRegistry,
+      currentSchemaName
     )
-    if (allOfParts.length === 0) return "z.object({})"
-    if (allOfParts.length === 1) return allOfParts[0] ?? "z.object({})"
-    const shouldMerge = allOfSchemas.every((part: any) =>
-      isObjectSchema(part, schemaRegistry)
-    )
-    const joinMethod = shouldMerge ? "merge" : "and"
-    const first = allOfParts[0]
-    const rest = allOfParts
-      .slice(1)
-      .map((part: string) => `.${joinMethod}(${part})`)
-      .join("")
-    return `${first}${rest}`
   }
 
   if (schema.oneOf && Array.isArray(schema.oneOf)) {
