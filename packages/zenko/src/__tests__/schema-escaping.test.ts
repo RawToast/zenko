@@ -24,6 +24,7 @@ const spec = {
           flag: { type: "boolean", enum: [true, false] },
           name: { type: "string", nullable: true },
           box: { $ref: "#/components/schemas/Box" },
+          'quoted "key"': { type: "string" },
         },
       },
       Quote: { type: "string", enum: ['say "hi"', "back\\slash"] },
@@ -38,6 +39,17 @@ const spec = {
         properties: { x: { type: "string" } },
       },
       string: { type: "string" },
+      "report-1-day": { type: "string" },
+      Tagged: {
+        allOf: [
+          { type: "object", properties: { id: { type: "integer" } } },
+          {
+            type: "object",
+            nullable: true,
+            properties: { tag: { type: "string" } },
+          },
+        ],
+      },
     },
   },
 } as unknown as OpenAPISpec
@@ -89,11 +101,18 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
   test("string enum values keep their quotes and backslashes", async () => {
     const { Item, Quote } = await load(file)
     for (const parser of [Item, Quote]) {
-      const wrap = (v: string) => (parser === Item ? { name: "a", status: v } : v)
+      const wrap = (v: string) =>
+        parser === Item ? { name: "a", status: v } : v
       expect(parses(parser, wrap('say "hi"'))).toBe(true)
       expect(parses(parser, wrap("back\\slash"))).toBe(true)
       expect(parses(parser, wrap("backslash"))).toBe(false)
     }
+  })
+
+  test("property names keep their quotes", async () => {
+    const { Item } = await load(file)
+    expect(parses(Item, { name: "a", 'quoted "key"': "b" })).toBe(true)
+    expect(parses(Item, { name: "a", 'quoted "key"': 1 })).toBe(false)
   })
 
   test("open enums keep escaped known values", async () => {
@@ -123,9 +142,17 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
     expect(parses(Box, { size: 1 })).toBe(true)
   })
 
-  test("reserved schema names are exported with an underscore prefix", async () => {
+  test("allOf with a nullable part validates the intersection", async () => {
+    const { Tagged } = await load(file)
+    expect(parses(Tagged, { id: 1, tag: "a" })).toBe(true)
+    expect(parses(Tagged, { id: "1" })).toBe(false)
+    expect(parses(Tagged, null)).toBe(false)
+  })
+
+  test("schema names become valid identifiers", async () => {
     const generated = await load(file)
     expect(parses(generated["_default"], { x: "a" })).toBe(true)
     expect(parses(generated["_string"], "a")).toBe(true)
+    expect(parses(generated["report_1Day"], "a")).toBe(true)
   })
 })

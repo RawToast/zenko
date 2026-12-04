@@ -54,13 +54,29 @@ export function generateZodSchema(
   if (generatedTypes.has(name)) return ""
   generatedTypes.add(name)
 
-  if (schema.enum) {
-    const enumValues = schema.enum.map((v: string) => `"${v}"`).join(", ")
-    if (isOpenEnum(name, options.openEnums)) {
-      const p = options.openEnumPrefix
-      return `const ${name}Known = [${enumValues}] as const;\nexport const ${name} = z.enum(${name}Known).or(\n  z.string().transform((v): \`${p}\${string}\` => \`${p}\${v}\`)\n);`
-    }
-    return `export const ${name} = z.enum([${enumValues}]);`
+  const enumValues: unknown = schema.enum
+  if (isStringEnum(enumValues) && isOpenEnum(name, options.openEnums)) {
+    const p = options.openEnumPrefix
+    const known = enumValues.map((v) => JSON.stringify(v)).join(", ")
+    const openEnum = `z.enum(${name}Known).or(\n  z.string().transform((v): \`${p}\${string}\` => \`${p}\${v}\`)\n)`
+    return `const ${name}Known = [${known}] as const;\nexport const ${name} = ${applyNullable(openEnum, schema)};`
+  }
+
+  return `export const ${name} = ${applyNullable(
+    buildNamedZodType(name, schema, options, nameMap, schemaRegistry),
+    schema
+  )};`
+}
+
+function buildNamedZodType(
+  name: string,
+  schema: any,
+  options: SchemaOptions,
+  nameMap?: Map<string, string>,
+  schemaRegistry?: Record<string, unknown>
+): string {
+  if (Array.isArray(schema.enum)) {
+    return buildEnum(schema.enum)
   }
 
   // Handle allOf schemas
@@ -69,9 +85,8 @@ export function generateZodSchema(
     const allOfParts = allOfSchemas.map((part: any) =>
       getZodTypeFromSchema(part, options, nameMap, schemaRegistry, name)
     )
-    if (allOfParts.length === 0) return `export const ${name} = z.object({});`
-    if (allOfParts.length === 1)
-      return `export const ${name} = ${allOfParts[0]};`
+    if (allOfParts.length === 0) return "z.object({})"
+    if (allOfParts.length === 1) return allOfParts[0] ?? "z.object({})"
     const shouldMerge = allOfSchemas.every((part: any) =>
       isObjectSchema(part, schemaRegistry)
     )
@@ -81,17 +96,11 @@ export function generateZodSchema(
       .slice(1)
       .map((part: string) => `.${joinMethod}(${part})`)
       .join("")
-    return `export const ${name} = ${first}${rest};`
+    return `${first}${rest}`
   }
 
   if (schema.type === "object" || schema.properties) {
-    return `export const ${name} = ${buildZodObject(
-      schema,
-      options,
-      nameMap,
-      schemaRegistry,
-      name
-    )};`
+    return buildZodObject(schema, options, nameMap, schemaRegistry, name)
   }
 
   if (schema.type === "array") {
@@ -114,17 +123,31 @@ export function generateZodSchema(
       itemSchema,
       enforceBounds
     )
-    return `export const ${name} = ${builder};`
+    return builder
   }
 
-  return `export const ${name} = ${getZodTypeFromSchema(
-    schema,
-    options,
-    nameMap,
-    schemaRegistry,
-    name,
-    name
-  )};`
+  return buildZodType(schema, options, nameMap, schemaRegistry, name, name)
+}
+
+function isStringEnum(values: unknown): values is string[] {
+  return (
+    Array.isArray(values) && values.every((value) => typeof value === "string")
+  )
+}
+
+/**
+ * Builds a Zod type for an OpenAPI `enum`. String enums become `z.enum`;
+ * enums with numbers, booleans or null become a union of literals.
+ */
+function buildEnum(values: unknown[]): string {
+  const literals = values.map((value) => JSON.stringify(value))
+  if (isStringEnum(values)) return `z.enum([${literals.join(", ")}])`
+  if (literals.length === 1) return `z.literal(${literals[0]})`
+  return `z.union([${literals.map((literal) => `z.literal(${literal})`).join(", ")}])`
+}
+
+function applyNullable(zodType: string, schema: any): string {
+  return schema.nullable === true ? `${zodType}.nullable()` : zodType
 }
 
 function buildZodUnion(
@@ -289,6 +312,8 @@ function isObjectSchema(
 ): boolean {
   const resolvedSchema = resolveRefSchema(schema, schemaRegistry)
   if (!resolvedSchema) return false
+  // A nullable schema generates ZodNullable, which `.merge()` rejects.
+  if (resolvedSchema.nullable === true) return false
   if (resolvedSchema.allOf && Array.isArray(resolvedSchema.allOf)) {
     const allOfSchemas = buildAllOfSchemas(resolvedSchema)
     return allOfSchemas.every((part: any) =>
@@ -525,6 +550,27 @@ export function getZodTypeFromSchema(
   currentSchemaName?: string,
   ownName?: string
 ): string {
+  return applyNullable(
+    buildZodType(
+      schema,
+      options,
+      nameMap,
+      schemaRegistry,
+      currentSchemaName,
+      ownName
+    ),
+    schema
+  )
+}
+
+function buildZodType(
+  schema: any,
+  options: SchemaOptions,
+  nameMap?: Map<string, string>,
+  schemaRegistry?: Record<string, unknown>,
+  currentSchemaName?: string,
+  ownName?: string
+): string {
   if (schema.$ref) {
     const refName = extractRefName(schema.$ref)
     const resolvedName = nameMap?.get(refName) || refName
@@ -547,12 +593,11 @@ export function getZodTypeFromSchema(
     return `z.literal(${JSON.stringify(schema.const)})`
   }
 
-  if (schema.enum) {
+  if (Array.isArray(schema.enum)) {
     if (schema.enum.length === 1) {
       return `z.literal(${JSON.stringify(schema.enum[0])})`
     }
-    const enumValues = schema.enum.map((v: string) => `"${v}"`).join(", ")
-    return `z.enum([${enumValues}])`
+    return buildEnum(schema.enum)
   }
 
   if (schema.not) {

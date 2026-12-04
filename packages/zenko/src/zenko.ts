@@ -1,5 +1,9 @@
 import { topologicalSort } from "./utils/topological-sort"
-import { formatPropertyName, isValidJSIdentifier } from "./utils/property-name"
+import {
+  formatPropertyName,
+  isValidJSIdentifier,
+  toSchemaIdentifier,
+} from "./utils/property-name"
 import { toCamelCase, capitalize } from "./utils/string-utils"
 import { analyzeZenkoUsage, generateZenkoImport } from "./utils/tree-shaking"
 import { collectReferencedSchemas } from "./utils/collect-referenced-schemas"
@@ -124,7 +128,7 @@ export function generateWithMetadata(
   const nameMap = new Map<string, string>()
   if (spec.components?.schemas) {
     for (const name of Object.keys(spec.components.schemas)) {
-      nameMap.set(name, toCamelCase(name))
+      nameMap.set(name, toSchemaIdentifier(toCamelCase(name)))
     }
   }
 

@@ -89,5 +89,31 @@ export function isValidJSIdentifier(name: string): boolean {
  * Quotes the name if it's not a valid JavaScript identifier
  */
 export function formatPropertyName(name: string): string {
-  return isValidJSIdentifier(name) ? name : `"${name}"`
+  return isValidJSIdentifier(name) ? name : JSON.stringify(name)
+}
+
+const typeAliasReservedNames = new Set([
+  "any",
+  "bigint",
+  "boolean",
+  "never",
+  "number",
+  "object",
+  "string",
+  "symbol",
+  "undefined",
+  "unknown",
+])
+
+/**
+ * Turns a schema name into an identifier usable as both a `const` and a
+ * `type` name. Invalid characters become `_`, and names that are still not
+ * usable (e.g. `default`, `string`, `1Day`) get a leading `_`.
+ */
+export function toSchemaIdentifier(name: string): string {
+  const sanitized = name.replace(/[^a-zA-Z0-9_$]/g, "_")
+  return isValidJSIdentifier(sanitized) &&
+    !typeAliasReservedNames.has(sanitized)
+    ? sanitized
+    : `_${sanitized}`
 }
