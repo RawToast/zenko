@@ -1,8 +1,8 @@
 import { topologicalSort } from "./utils/topological-sort"
 import {
+  buildSchemaNameMap,
   formatPropertyName,
   isValidJSIdentifier,
-  toSchemaIdentifier,
 } from "./utils/property-name"
 import { toCamelCase, capitalize } from "./utils/string-utils"
 import { analyzeZenkoUsage, generateZenkoImport } from "./utils/tree-shaking"
@@ -125,12 +125,9 @@ export function generateWithMetadata(
   output.push('import { z } from "zod";')
 
   // Create mapping from original names to sanitized names
-  const nameMap = new Map<string, string>()
-  if (spec.components?.schemas) {
-    for (const name of Object.keys(spec.components.schemas)) {
-      nameMap.set(name, toSchemaIdentifier(toCamelCase(name)))
-    }
-  }
+  const nameMap = buildSchemaNameMap(
+    Object.keys(spec.components?.schemas ?? {})
+  )
 
   // Parse all operations early for tree-shaking
   let operations = parseOperations(spec, nameMap)

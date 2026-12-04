@@ -348,7 +348,11 @@ function resolveResponseType(
     const refName = extractRefName(schema.$ref)
     return nameMap?.get(refName) || refName
   }
-  if (schema.type === "array" && schema.items?.$ref) {
+  if (
+    schema.type === "array" &&
+    schema.items?.$ref &&
+    schema.nullable !== true
+  ) {
     const itemRef = extractRefName(schema.items.$ref)
     const sanitizedItemRef = nameMap?.get(itemRef) || itemRef
     return `z.array(${sanitizedItemRef})`

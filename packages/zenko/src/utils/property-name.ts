@@ -1,3 +1,5 @@
+import { toCamelCase } from "./string-utils"
+
 /**
  * Checks if a string is a valid JavaScript identifier
  */
@@ -92,28 +94,106 @@ export function formatPropertyName(name: string): string {
   return isValidJSIdentifier(name) ? name : JSON.stringify(name)
 }
 
-const typeAliasReservedNames = new Set([
+// Names TypeScript rejects as both a `const` and a `type` name in a module,
+// plus `z`, which would shadow the zod import.
+const reservedSchemaNames = new Set([
   "any",
+  "arguments",
+  "as",
+  "await",
   "bigint",
   "boolean",
+  "break",
+  "case",
+  "catch",
+  "class",
+  "const",
+  "continue",
+  "debugger",
+  "default",
+  "delete",
+  "do",
+  "else",
+  "enum",
+  "eval",
+  "export",
+  "extends",
+  "false",
+  "finally",
+  "for",
+  "function",
+  "if",
+  "implements",
+  "import",
+  "in",
+  "instanceof",
+  "interface",
+  "let",
   "never",
+  "new",
+  "null",
   "number",
   "object",
+  "package",
+  "private",
+  "protected",
+  "public",
+  "return",
+  "static",
   "string",
+  "super",
+  "switch",
   "symbol",
+  "this",
+  "throw",
+  "true",
+  "try",
+  "typeof",
   "undefined",
   "unknown",
+  "var",
+  "void",
+  "while",
+  "with",
+  "yield",
+  "z",
 ])
 
+function isUsableSchemaName(name: string): boolean {
+  return (
+    /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(name) && !reservedSchemaNames.has(name)
+  )
+}
+
 /**
- * Turns a schema name into an identifier usable as both a `const` and a
- * `type` name. Invalid characters become `_`, and names that are still not
- * usable (e.g. `default`, `string`, `1Day`) get a leading `_`.
+ * Maps each component schema name to a unique identifier usable as both a
+ * `const` and a `type` name. Names that are already usable keep their
+ * camelCased form. The rest have invalid characters replaced with `_` and
+ * get `_` prefixes until they are usable and unique.
  */
-export function toSchemaIdentifier(name: string): string {
-  const sanitized = name.replace(/[^a-zA-Z0-9_$]/g, "_")
-  return isValidJSIdentifier(sanitized) &&
-    !typeAliasReservedNames.has(sanitized)
-    ? sanitized
-    : `_${sanitized}`
+export function buildSchemaNameMap(names: string[]): Map<string, string> {
+  const nameMap = new Map<string, string>()
+  const taken = new Set<string>()
+  const pending: string[] = []
+
+  for (const name of names) {
+    const identifier = toCamelCase(name)
+    if (isUsableSchemaName(identifier) && !taken.has(identifier)) {
+      nameMap.set(name, identifier)
+      taken.add(identifier)
+    } else {
+      pending.push(name)
+    }
+  }
+
+  for (const name of pending) {
+    let identifier = toCamelCase(name).replace(/[^a-zA-Z0-9_$]/g, "_")
+    while (!isUsableSchemaName(identifier) || taken.has(identifier)) {
+      identifier = `_${identifier}`
+    }
+    nameMap.set(name, identifier)
+    taken.add(identifier)
+  }
+
+  return nameMap
 }

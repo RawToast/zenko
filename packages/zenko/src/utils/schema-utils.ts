@@ -56,7 +56,12 @@ export function normalizeResponseSchema(contentType: string, schema?: any) {
   if (schema.$ref) return schema
   const nullable = schema.nullable === true ? { nullable: true } : {}
   if (schema.enum) {
-    return { type: "string", enum: schema.enum, ...nullable }
+    const enumValues = schema.enum.map((value: unknown) =>
+      value === null || typeof value === "string"
+        ? value
+        : JSON.stringify(value)
+    )
+    return { type: "string", enum: enumValues, ...nullable }
   }
   return { type: "string", ...nullable }
 }

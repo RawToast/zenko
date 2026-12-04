@@ -75,7 +75,7 @@ function buildNamedZodType(
   nameMap?: Map<string, string>,
   schemaRegistry?: Record<string, unknown>
 ): string {
-  if (Array.isArray(schema.enum)) {
+  if (isPrimitiveEnum(schema.enum)) {
     return buildEnum(schema.enum)
   }
 
@@ -146,8 +146,17 @@ function buildEnum(values: unknown[]): string {
   return `z.union([${literals.map((literal) => `z.literal(${literal})`).join(", ")}])`
 }
 
+function isNullableSchema(schema: any): boolean {
+  // OpenAPI 3.0 ignores keywords next to $ref.
+  return schema?.nullable === true && !schema.$ref
+}
+
 function applyNullable(zodType: string, schema: any): string {
-  return schema.nullable === true ? `${zodType}.nullable()` : zodType
+  return isNullableSchema(schema) ? `${zodType}.nullable()` : zodType
+}
+
+function isPrimitiveEnum(values: unknown): values is unknown[] {
+  return Array.isArray(values) && values.every(isPrimitiveConstValue)
 }
 
 function buildZodUnion(
@@ -313,7 +322,7 @@ function isObjectSchema(
   const resolvedSchema = resolveRefSchema(schema, schemaRegistry)
   if (!resolvedSchema) return false
   // A nullable schema generates ZodNullable, which `.merge()` rejects.
-  if (resolvedSchema.nullable === true) return false
+  if (isNullableSchema(resolvedSchema)) return false
   if (resolvedSchema.allOf && Array.isArray(resolvedSchema.allOf)) {
     const allOfSchemas = buildAllOfSchemas(resolvedSchema)
     return allOfSchemas.every((part: any) =>
@@ -532,7 +541,12 @@ function buildZodDiscriminatedUnion(
 
   if (unionParts.length === 0) return "z.unknown()"
   if (unionParts.length === 1) return unionParts[0] ?? "z.unknown()"
-  if (hasUnmapped) {
+  // z.discriminatedUnion needs object options; nullable options are not.
+  const hasNullableOption = [
+    ...schemas,
+    ...Array.from(mapping?.values() ?? [], (entry) => ({ $ref: entry.ref })),
+  ].some((part) => isNullableSchema(resolveRefSchema(part, schemaRegistry)))
+  if (hasUnmapped || hasNullableOption) {
     return `z.union([${unionParts.join(", ")}])`
   }
   return `z.discriminatedUnion(${JSON.stringify(discriminator)}, [${unionParts.join(", ")}])`
@@ -593,7 +607,7 @@ function buildZodType(
     return `z.literal(${JSON.stringify(schema.const)})`
   }
 
-  if (Array.isArray(schema.enum)) {
+  if (isPrimitiveEnum(schema.enum)) {
     if (schema.enum.length === 1) {
       return `z.literal(${JSON.stringify(schema.enum[0])})`
     }

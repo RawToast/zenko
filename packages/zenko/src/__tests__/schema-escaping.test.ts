@@ -12,7 +12,40 @@ type GeneratedModule = Record<string, Parser>
 const spec = {
   openapi: "3.0.3",
   info: { title: "Test", version: "1.0.0" },
-  paths: {},
+  paths: {
+    "/items": {
+      get: {
+        operationId: "listItems",
+        responses: {
+          "200": {
+            description: "ok",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "array",
+                  items: { $ref: "#/components/schemas/Plain" },
+                  nullable: true,
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    "/count": {
+      get: {
+        operationId: "getCount",
+        responses: {
+          "200": {
+            description: "ok",
+            content: {
+              "text/plain": { schema: { type: "integer", enum: [1, 2] } },
+            },
+          },
+        },
+      },
+    },
+  },
   components: {
     schemas: {
       Item: {
@@ -49,6 +82,43 @@ const spec = {
             properties: { tag: { type: "string" } },
           },
         ],
+      },
+      Plain: { type: "object", properties: { id: { type: "integer" } } },
+      Extra: { type: "object", properties: { note: { type: "string" } } },
+      Merged: {
+        allOf: [
+          { $ref: "#/components/schemas/Plain", nullable: true },
+          { $ref: "#/components/schemas/Extra" },
+        ],
+      },
+      Shape: { type: "object", enum: [{ key: 1 }, { key: 2 }] },
+      Cat: {
+        type: "object",
+        nullable: true,
+        required: ["kind"],
+        properties: { kind: { type: "string", enum: ["cat"] } },
+      },
+      Dog: {
+        type: "object",
+        required: ["kind"],
+        properties: { kind: { type: "string", enum: ["dog"] } },
+      },
+      Pet: {
+        oneOf: [
+          { $ref: "#/components/schemas/Cat" },
+          { $ref: "#/components/schemas/Dog" },
+        ],
+        discriminator: { propertyName: "kind" },
+      },
+      async: { type: "string" },
+      int: { type: "integer" },
+      _default: { type: "integer" },
+      Refs: {
+        type: "object",
+        properties: {
+          plain: { $ref: "#/components/schemas/_default" },
+          reserved: { $ref: "#/components/schemas/default" },
+        },
       },
     },
   },
@@ -149,10 +219,40 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
     expect(parses(Tagged, null)).toBe(false)
   })
 
-  test("schema names become valid identifiers", async () => {
+  test("$ref siblings are ignored, so allOf still merges", async () => {
+    const { Merged } = await load(file)
+    expect(parses(Merged, { id: 1, note: "n" })).toBe(true)
+    expect(parses(Merged, { id: "1" })).toBe(false)
+  })
+
+  test("a nullable discriminated union option still validates", async () => {
+    const { Pet } = await load(file)
+    expect(parses(Pet, { kind: "cat" })).toBe(true)
+    expect(parses(Pet, { kind: "dog" })).toBe(true)
+    expect(parses(Pet, { kind: "bird" })).toBe(false)
+  })
+
+  test("operation responses keep nullable and text enums", async () => {
+    const generated = (await load(file)) as unknown as Record<
+      string,
+      { response: Parser }
+    >
+    expect(parses(generated["listItems"]?.response, null)).toBe(true)
+    expect(parses(generated["listItems"]?.response, [{ id: 1 }])).toBe(true)
+    expect(parses(generated["getCount"]?.response, "1")).toBe(true)
+    expect(parses(generated["getCount"]?.response, "3")).toBe(false)
+  })
+
+  test("schema names become unique valid identifiers", async () => {
     const generated = await load(file)
-    expect(parses(generated["_default"], { x: "a" })).toBe(true)
+    expect(parses(generated["__default"], { x: "a" })).toBe(true)
+    expect(parses(generated["_default"], 7)).toBe(true)
     expect(parses(generated["_string"], "a")).toBe(true)
     expect(parses(generated["report_1Day"], "a")).toBe(true)
+    expect(parses(generated["async"], "a")).toBe(true)
+    expect(parses(generated["int"], 1)).toBe(true)
+    const { Refs } = generated
+    expect(parses(Refs, { plain: 7, reserved: { x: "a" } })).toBe(true)
+    expect(parses(Refs, { plain: "7" })).toBe(false)
   })
 })
