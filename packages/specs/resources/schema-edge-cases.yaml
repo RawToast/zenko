@@ -275,3 +275,63 @@ components:
         mapping:
           cat: "#/components/schemas/ShapeCat"
           dog: "#/components/schemas/Dog"
+    SelfNullable:
+      type: object
+      properties:
+        i:
+          type: string
+      nullable: true
+      allOf:
+        - type: object
+          properties:
+            j:
+              type: string
+          nullable: true
+    SelfNullableMerged:
+      allOf:
+        - $ref: "#/components/schemas/SelfNullable"
+        - type: object
+          properties:
+            k:
+              type: string
+    SingleAnyMerged:
+      allOf:
+        - type: object
+          anyOf:
+            - type: object
+              properties:
+                p:
+                  type: string
+              nullable: true
+        - type: object
+          properties:
+            q:
+              type: string
+    NullableEnumIntersection:
+      allOf:
+        - type: string
+          nullable: true
+        - type: string
+          enum:
+            - a
+            - null
+    SingleShapeCat:
+      nullable: true
+      anyOf:
+        - type: object
+          properties:
+            x:
+              type: string
+            kind:
+              type: string
+          required:
+            - kind
+    SingleShapePet:
+      oneOf:
+        - $ref: "#/components/schemas/SingleShapeCat"
+        - $ref: "#/components/schemas/Dog"
+      discriminator:
+        propertyName: kind
+        mapping:
+          cat: "#/components/schemas/SingleShapeCat"
+          dog: "#/components/schemas/Dog"

@@ -181,18 +181,56 @@ function generatesNullable(
   )
 }
 
-function unwrapNullable(zodType: string): string {
-  // Unwrapping a z.lazy eagerly would read the schema before it exists.
-  const lazy = zodType.match(/^z\.lazy\(\(\) => (.+)\)$/)
-  return lazy ? `z.lazy(() => ${lazy[1]}.unwrap())` : `${zodType}.unwrap()`
+/**
+ * Whether a nullable schema is reachable through $ref, allOf, anyOf or
+ * oneOf. Over-approximates generatesNullable, which is safe for deciding
+ * where to call stripNullable.
+ */
+function mayBeNullable(
+  schema: any,
+  schemaRegistry?: Record<string, unknown>,
+  visited: ReadonlySet<string> = new Set()
+): boolean {
+  if (schema?.$ref) {
+    const refName = extractRefName(schema.$ref)
+    if (visited.has(refName)) return false
+    return mayBeNullable(
+      schemaRegistry?.[refName],
+      schemaRegistry,
+      new Set([...visited, refName])
+    )
+  }
+  if (isNullableSchema(schema)) return true
+  return ["allOf", "anyOf", "oneOf"].some(
+    (key) =>
+      Array.isArray(schema?.[key]) &&
+      schema[key].some((part: unknown) =>
+        mayBeNullable(part, schemaRegistry, visited)
+      )
+  )
 }
+
+export const STRIP_NULLABLE_CALL = "stripNullable("
+
+/**
+ * Emitted once into generated files that merge possibly nullable schemas.
+ * Removes every ZodNullable layer, and leaves z.lazy unevaluated.
+ */
+export const STRIP_NULLABLE_HELPER = [
+  "type StripNullable<T> = T extends z.ZodNullable<infer U> ? StripNullable<U> : T;",
+  "function stripNullable<T extends z.ZodType>(schema: T): StripNullable<T> {",
+  "  let current: z.ZodType = schema;",
+  "  while (current instanceof z.ZodNullable) current = current.unwrap() as z.ZodType;",
+  "  return current as StripNullable<T>;",
+  "}",
+].join("\n")
 
 /**
  * Builds an allOf without the schema's own `nullable`, which the caller
- * applies. Object parts are merged, so later defaults win; nullable object
- * parts are unwrapped first, since `(A | null) & B` only admits null when
- * every part does. Other parts are intersected as they are, which already
- * admits null only when every part does.
+ * applies. Object parts are merged, so later defaults win; possibly
+ * nullable parts go through stripNullable first, and the result admits
+ * null only when every part does. Other parts are intersected as they are,
+ * which already admits null only when every part does.
  */
 function buildAllOf(
   schema: any,
@@ -216,8 +254,8 @@ function buildAllOf(
   if (parts.length === 0 || !onlyPart) return "z.object({})"
   if (parts.length === 1) {
     const zodType = toZod(onlyPart)
-    return ownNullable && generatesNullable(onlyPart, schemaRegistry)
-      ? unwrapNullable(zodType)
+    return ownNullable && mayBeNullable(onlyPart, schemaRegistry)
+      ? `stripNullable(${zodType})`
       : zodType
   }
 
@@ -226,16 +264,16 @@ function buildAllOf(
     return `${first}${rest.map((part) => `.and(${part})`).join("")}`
   }
 
-  const nullableParts = parts.map((part) =>
-    generatesNullable(part, schemaRegistry)
-  )
-  const [first, ...rest] = parts.map((part, index) =>
-    nullableParts[index] ? unwrapNullable(toZod(part)) : toZod(part)
+  const [first, ...rest] = parts.map((part) =>
+    mayBeNullable(part, schemaRegistry)
+      ? `stripNullable(${toZod(part)})`
+      : toZod(part)
   )
   const merged = `${first}${rest.map((part) => `.merge(${part})`).join("")}`
-  return nullableParts.every(Boolean) && !ownNullable
-    ? `${merged}.nullable()`
-    : merged
+  const allNullable = parts.every((part) =>
+    generatesNullable(part, schemaRegistry)
+  )
+  return allNullable && !ownNullable ? `${merged}.nullable()` : merged
 }
 
 function applyNullable(zodType: string, schema: any): string {

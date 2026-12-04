@@ -11,6 +11,8 @@ import {
   type SchemaOptions,
   generateZodSchema,
   applyOptionalModifier,
+  STRIP_NULLABLE_CALL,
+  STRIP_NULLABLE_HELPER,
 } from "./core/schema-generator"
 import { parseOperations } from "./core/operation-parser"
 import {
@@ -460,6 +462,11 @@ export function generateWithMetadata(
 
     output.push("} as const;")
     output.push("")
+  }
+
+  if (output.some((line) => line.includes(STRIP_NULLABLE_CALL))) {
+    const zodImport = output.indexOf('import { z } from "zod";')
+    output.splice(zodImport + 1, 0, "", STRIP_NULLABLE_HELPER)
   }
 
   const result: GenerateResult = {

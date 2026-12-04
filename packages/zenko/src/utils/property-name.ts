@@ -95,7 +95,7 @@ export function formatPropertyName(name: string): string {
 }
 
 // Names TypeScript rejects as both a `const` and a `type` name in a module,
-// plus `z`, which would shadow the zod import.
+// plus `z` and the stripNullable helper, which generated code declares.
 const reservedSchemaNames = new Set([
   "any",
   "arguments",
@@ -157,6 +157,8 @@ const reservedSchemaNames = new Set([
   "with",
   "yield",
   "z",
+  "stripNullable",
+  "StripNullable",
 ])
 
 function isUsableSchemaName(name: string): boolean {
