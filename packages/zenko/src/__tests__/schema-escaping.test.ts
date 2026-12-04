@@ -182,6 +182,10 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
     expect(parses(NotDenied, "allow")).toBe(true)
     expect(parses(NotDenied, null)).toBe(true)
     expect(parses(NotDenied, "deny")).toBe(false)
+    const { Allowed } = await load(file)
+    expect(parses(Allowed, { status: "allowed" })).toBe(true)
+    expect(parses(Allowed, null)).toBe(true)
+    expect(parses(Allowed, { status: "denied" })).toBe(false)
   })
 
   test("$ref siblings are ignored, so allOf still merges", async () => {
@@ -246,7 +250,8 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
 function generateInline(
   name: string,
   schemas: Record<string, unknown>,
-  openapi = "3.0.3"
+  openapi = "3.0.3",
+  options?: GenerateOptions
 ): string {
   const file = path.join(tempDir, `${name}.ts`)
   const inlineSpec = {
@@ -255,7 +260,7 @@ function generateInline(
     paths: {},
     components: { schemas },
   } as unknown as OpenAPISpec
-  fs.writeFileSync(file, generate(inlineSpec))
+  fs.writeFileSync(file, generate(inlineSpec, options))
   return file
 }
 
@@ -276,6 +281,22 @@ describe("inline specs", () => {
       Literal: { type: "string", enum: ["stripNullable(x)"] },
     })
     expect(fs.readFileSync(file, "utf8")).not.toContain("function ")
+  })
+
+  test("open enum prefixes are emitted literally", async () => {
+    const unknownPrefix = "\u0000stripNullable`${x}\\"
+    const file = generateInline(
+      "prefix",
+      { Status: { type: "string", enum: ["ok"] } },
+      "3.0.3",
+      { openEnums: { open: true, unknownPrefix } }
+    )
+    expect(typeErrors(file)).toEqual([])
+    const { Status } = (await load(file)) as unknown as Record<
+      string,
+      { parse: (value: unknown) => unknown }
+    >
+    expect(Status?.parse("new")).toBe(`${unknownPrefix}new`)
   })
 
   test("shared references are resolved once", async () => {
@@ -301,6 +322,101 @@ describe("inline specs", () => {
     }
     const { Pair } = await load(generateInline("graph", schemas))
     expect(parses(Pair, { other: "s" })).toBe(true)
+  })
+})
+
+describe("nullable resolution", () => {
+  const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+  const merge = (name: string) => ({
+    allOf: [
+      ref(name),
+      { type: "object", properties: { n: { type: "number" } } },
+    ],
+  })
+  const cycle = {
+    B: { additionalProperties: true, anyOf: [ref("A")] },
+    A: {
+      additionalProperties: true,
+      anyOf: [ref("B")],
+      oneOf: [{ type: "object", nullable: true }],
+    },
+  }
+
+  test("a reference cycle does not hide a nullable component", async () => {
+    for (const [name, schemas] of [
+      ["cycle-pq", { ...cycle, P: merge("A"), Q: merge("B") }],
+      ["cycle-qp", { ...cycle, Q: merge("B"), P: merge("A") }],
+    ] as const) {
+      const { P, Q } = await load(generateInline(name, schemas))
+      expect(parses(P, { n: 1 })).toBe(true)
+      expect(parses(Q, { n: 1 })).toBe(true)
+    }
+  })
+
+  test("each generation reads the spec as it is", async () => {
+    const schemas: Record<string, any> = {
+      A: { type: "object", properties: { a: { type: "string" } } },
+      P: merge("A"),
+    }
+    const inlineSpec = {
+      openapi: "3.0.3",
+      info: { title: "edit", version: "1.0.0" },
+      paths: {},
+      components: { schemas },
+    } as unknown as OpenAPISpec
+    generate(inlineSpec)
+    schemas["A"].nullable = true
+    const file = path.join(tempDir, "edited.ts")
+    fs.writeFileSync(file, generate(inlineSpec))
+    const { P } = await load(file)
+    expect(parses(P, { n: 1 })).toBe(true)
+  })
+})
+
+describe("operation filtering", () => {
+  test("unselected schemas do not take names", async () => {
+    const file = path.join(tempDir, "filtered.ts")
+    const filteredSpec = {
+      openapi: "3.0.3",
+      info: { title: "filtered", version: "1.0.0" },
+      paths: {
+        "/pets": {
+          get: {
+            operationId: "getPet",
+            responses: {
+              "200": {
+                description: "ok",
+                content: {
+                  "application/json": {
+                    schema: { $ref: "#/components/schemas/Pet-Name" },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      components: {
+        schemas: {
+          "Pet-Name": { type: "string" },
+          PetName: { type: "number" },
+        },
+      },
+    } as unknown as OpenAPISpec
+    fs.writeFileSync(
+      file,
+      generate(filteredSpec, {
+        operationIds: ["getPet"],
+        types: { helpers: "inline" },
+      })
+    )
+    expect(typeErrors(file)).toEqual([])
+    const { PetName, getPet } = (await load(file)) as unknown as Record<
+      string,
+      Parser & { response: Parser }
+    >
+    expect(parses(PetName, "rex")).toBe(true)
+    expect(parses(getPet?.response, "rex")).toBe(true)
   })
 })
 

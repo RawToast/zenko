@@ -126,19 +126,28 @@ export function generateWithMetadata(
 
   output.push('import { z } from "zod";')
 
-  // Create mapping from original names to sanitized names
-  const nameMap = buildSchemaNameMap(
-    Object.keys(spec.components?.schemas ?? {})
-  )
-
-  // Parse all operations early for tree-shaking
-  let operations = parseOperations(spec, nameMap)
-
-  // Filter operations if operationIds is provided
-  if (operationIds && operationIds.length > 0) {
-    const selectedIds = new Set(operationIds)
-    operations = operations.filter((op) => selectedIds.has(op.operationId))
+  const selectedIds =
+    operationIds && operationIds.length > 0 ? new Set(operationIds) : undefined
+  const selectOperations = (map: Map<string, string>) => {
+    const parsed = parseOperations(spec, map)
+    return selectedIds
+      ? parsed.filter((op) => selectedIds.has(op.operationId))
+      : parsed
   }
+
+  // Name only the schemas this client emits, so an unselected schema
+  // cannot take a name from a selected one.
+  const componentNames = Object.keys(spec.components?.schemas ?? {})
+  const schemasToGenerate = selectedIds
+    ? collectReferencedSchemas(
+        selectOperations(buildSchemaNameMap(componentNames)),
+        spec
+      )
+    : new Set(componentNames)
+  const nameMap = buildSchemaNameMap(
+    componentNames.filter((name) => schemasToGenerate.has(name))
+  )
+  const operations = selectOperations(nameMap)
 
   // Generate helper types import right after Zod import
   appendHelperTypesImport(output, typesConfig, operations)
@@ -148,12 +157,6 @@ export function generateWithMetadata(
   if (spec.components?.schemas) {
     output.push("// Generated Zod Schemas")
     output.push("")
-
-    // Determine which schemas to generate
-    const schemasToGenerate =
-      operationIds && operationIds.length > 0
-        ? new Set(collectReferencedSchemas(operations, spec))
-        : new Set(Object.keys(spec.components.schemas))
 
     // Sort schemas by dependencies (topological sort)
     const sortedSchemas = topologicalSort(spec.components.schemas).filter(

@@ -63,7 +63,7 @@ export function generateZodSchema(
     isStringEnum(knownValues) &&
     isOpenEnum(name, options.openEnums)
   ) {
-    const p = options.openEnumPrefix
+    const p = escapeTemplateText(options.openEnumPrefix)
     const known = knownValues.map((v) => JSON.stringify(v)).join(", ")
     const openEnum = `z.enum(${name}Known).or(\n  z.string().transform((v): \`${p}\${string}\` => \`${p}\${v}\`)\n)`
     const acceptsNull = isNullableSchema(schema) || enumValues?.includes(null)
@@ -138,6 +138,14 @@ function buildEnum(values: unknown[]): string {
   return `z.union([${literals.map((literal) => `z.literal(${literal})`).join(", ")}])`
 }
 
+/** Escapes text for use inside a template literal or template type. */
+function escapeTemplateText(text: string): string {
+  return JSON.stringify(text)
+    .slice(1, -1)
+    .replaceAll("`", "\\`")
+    .replaceAll("${", "\\${")
+}
+
 function isNullableSchema(schema: any): boolean {
   // OpenAPI 3.0 ignores keywords next to $ref.
   return schema?.nullable === true && !schema.$ref
@@ -151,9 +159,11 @@ function isMergeableAllOf(
 }
 
 /**
- * Caches a boolean per component name for one schema registry, so shared
- * references are resolved once per generation. A reference cycle reads as
- * false.
+ * Resolves a boolean per component name within one query, so shared
+ * references are visited once. A reference back into the component being
+ * resolved reads as false, and a false that relied on such a cycle is not
+ * reused elsewhere. Both callers only short-circuit on the result, so a
+ * true never relies on a cycle.
  */
 function memoizeByRef(
   compute: (
@@ -162,20 +172,26 @@ function memoizeByRef(
     resolve: (schema: any) => boolean
   ) => boolean
 ): (schema: any, schemaRegistry?: Record<string, unknown>) => boolean {
-  const caches = new WeakMap<object, Map<string, boolean>>()
   return (root, schemaRegistry) => {
-    const cache = schemaRegistry
-      ? (caches.get(schemaRegistry) ??
-        caches.set(schemaRegistry, new Map()).get(schemaRegistry)!)
-      : new Map<string, boolean>()
+    const cache = new Map<string, boolean>()
+    const resolving = new Set<string>()
+    let reachedCycle = false
     const resolve = (schema: any): boolean => {
       if (!schema?.$ref) return compute(schema, schemaRegistry, resolve)
       const refName = extractRefName(schema.$ref)
       const cached = cache.get(refName)
       if (cached !== undefined) return cached
-      cache.set(refName, false)
+      if (resolving.has(refName)) {
+        reachedCycle = true
+        return false
+      }
+      const outerReachedCycle = reachedCycle
+      reachedCycle = false
+      resolving.add(refName)
       const result = resolve(schemaRegistry?.[refName])
-      cache.set(refName, result)
+      resolving.delete(refName)
+      if (result || !reachedCycle) cache.set(refName, result)
+      reachedCycle ||= outerReachedCycle
       return result
     }
     return resolve(root)
@@ -260,12 +276,7 @@ function buildAllOf(
 
   const [onlyPart] = parts
   if (parts.length === 0) return "z.object({})"
-  if (parts.length === 1) {
-    const zodType = toZod(onlyPart)
-    return ownNullable && mayBeNullable(onlyPart, schemaRegistry)
-      ? `${STRIP_NULLABLE}(${zodType})`
-      : zodType
-  }
+  if (parts.length === 1) return toZod(onlyPart)
 
   if (!isMergeableAllOf(parts, schemaRegistry)) {
     const [first, ...rest] = parts.map(toZod)

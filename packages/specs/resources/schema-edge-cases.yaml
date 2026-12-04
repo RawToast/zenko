@@ -353,3 +353,24 @@ components:
       type: string
     StripNullable:
       type: number
+    StatusBase:
+      type: object
+      properties:
+        status:
+          type: string
+      required:
+        - status
+      nullable: true
+    Allowed:
+      nullable: true
+      allOf:
+        - anyOf:
+            - $ref: "#/components/schemas/StatusBase"
+          not:
+            type: object
+            properties:
+              status:
+                enum:
+                  - denied
+            required:
+              - status
