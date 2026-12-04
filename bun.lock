@@ -47,7 +47,7 @@
     },
     "packages/zenko": {
       "name": "zenko",
-      "version": "0.2.1",
+      "version": "0.2.3",
       "bin": {
         "zenko": "dist/cli.cjs",
       },
