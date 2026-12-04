@@ -122,6 +122,17 @@ const spec = {
         ],
         discriminator: { propertyName: "kind" },
       },
+      NestedCat: { allOf: [{ $ref: "#/components/schemas/Cat" }] },
+      NestedPet: {
+        oneOf: [
+          { $ref: "#/components/schemas/NestedCat" },
+          { $ref: "#/components/schemas/Dog" },
+        ],
+        discriminator: { propertyName: "kind" },
+      },
+      State: { type: "string", nullable: true, enum: ["ready", null] },
+      "Legacy-Status": { type: "integer" },
+      LegacyStatus: { type: "string" },
       async: { type: "string" },
       int: { type: "integer" },
       _default: { type: "integer" },
@@ -144,7 +155,10 @@ afterAll(() => {
 
 function writeGenerated(name: string, options?: GenerateOptions): string {
   const file = path.join(tempDir, `${name}.ts`)
-  fs.writeFileSync(file, generate(spec, options))
+  fs.writeFileSync(
+    file,
+    generate(spec, { types: { helpers: "inline" }, ...options })
+  )
   return file
 }
 
@@ -203,6 +217,13 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
     expect(parses(Quote, "anything else")).toBe(true)
   })
 
+  test("open enums with a null member stay open", async () => {
+    const { State } = await load(openEnumFile)
+    expect(parses(State, "ready")).toBe(true)
+    expect(parses(State, "future")).toBe(true)
+    expect(parses(State, null)).toBe(true)
+  })
+
   test("numeric and boolean enums validate the original values", async () => {
     const { Item, Level } = await load(file)
     expect(parses(Item, { name: "a", level: 1 })).toBe(true)
@@ -238,10 +259,12 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
   })
 
   test("a nullable discriminated union option still validates", async () => {
-    const { Pet } = await load(file)
-    expect(parses(Pet, { kind: "cat" })).toBe(true)
-    expect(parses(Pet, { kind: "dog" })).toBe(true)
-    expect(parses(Pet, { kind: "bird" })).toBe(false)
+    const { Pet, NestedPet } = await load(file)
+    for (const parser of [Pet, NestedPet]) {
+      expect(parses(parser, { kind: "cat" })).toBe(true)
+      expect(parses(parser, { kind: "dog" })).toBe(true)
+      expect(parses(parser, { kind: "bird" })).toBe(false)
+    }
   })
 
   test("operation responses keep nullable and text enums", async () => {
@@ -266,6 +289,8 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
     expect(parses(generated["report_1Day"], "a")).toBe(true)
     expect(parses(generated["async"], "a")).toBe(true)
     expect(parses(generated["int"], 1)).toBe(true)
+    expect(parses(generated["LegacyStatus"], "a")).toBe(true)
+    expect(parses(generated["_LegacyStatus"], 1)).toBe(true)
     const { Refs } = generated
     expect(parses(Refs, { plain: 7, reserved: { x: "a" } })).toBe(true)
     expect(parses(Refs, { plain: "7" })).toBe(false)

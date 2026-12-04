@@ -167,32 +167,43 @@ function isUsableSchemaName(name: string): boolean {
 
 /**
  * Maps each component schema name to a unique identifier usable as both a
- * `const` and a `type` name. Names that are already usable keep their
- * camelCased form. The rest have invalid characters replaced with `_` and
- * get `_` prefixes until they are usable and unique.
+ * `const` and a `type` name. Names that are already usable claim their
+ * identifier first, then camelCased names that are usable. The rest have
+ * invalid characters replaced with `_` and get `_` prefixes until they are
+ * usable and unique.
  */
 export function buildSchemaNameMap(names: string[]): Map<string, string> {
   const nameMap = new Map<string, string>()
   const taken = new Set<string>()
-  const pending: string[] = []
+  const claim = (name: string, identifier: string) => {
+    nameMap.set(name, identifier)
+    taken.add(identifier)
+  }
 
   for (const name of names) {
-    const identifier = toCamelCase(name)
-    if (isUsableSchemaName(identifier) && !taken.has(identifier)) {
-      nameMap.set(name, identifier)
-      taken.add(identifier)
-    } else {
-      pending.push(name)
+    if (isUsableSchemaName(name) && toCamelCase(name) === name) {
+      claim(name, name)
     }
   }
 
-  for (const name of pending) {
+  for (const name of names) {
+    const identifier = toCamelCase(name)
+    if (
+      !nameMap.has(name) &&
+      isUsableSchemaName(identifier) &&
+      !taken.has(identifier)
+    ) {
+      claim(name, identifier)
+    }
+  }
+
+  for (const name of names) {
+    if (nameMap.has(name)) continue
     let identifier = toCamelCase(name).replace(/[^a-zA-Z0-9_$]/g, "_")
     while (!isUsableSchemaName(identifier) || taken.has(identifier)) {
       identifier = `_${identifier}`
     }
-    nameMap.set(name, identifier)
-    taken.add(identifier)
+    claim(name, identifier)
   }
 
   return nameMap

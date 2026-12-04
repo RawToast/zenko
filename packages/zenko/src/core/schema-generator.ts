@@ -54,12 +54,20 @@ export function generateZodSchema(
   if (generatedTypes.has(name)) return ""
   generatedTypes.add(name)
 
-  const enumValues: unknown = schema.enum
-  if (isStringEnum(enumValues) && isOpenEnum(name, options.openEnums)) {
+  const enumValues: unknown[] | undefined = Array.isArray(schema.enum)
+    ? schema.enum
+    : undefined
+  const knownValues = enumValues?.filter((value) => value !== null)
+  if (
+    knownValues?.length &&
+    isStringEnum(knownValues) &&
+    isOpenEnum(name, options.openEnums)
+  ) {
     const p = options.openEnumPrefix
-    const known = enumValues.map((v) => JSON.stringify(v)).join(", ")
+    const known = knownValues.map((v) => JSON.stringify(v)).join(", ")
     const openEnum = `z.enum(${name}Known).or(\n  z.string().transform((v): \`${p}\${string}\` => \`${p}\${v}\`)\n)`
-    return `const ${name}Known = [${known}] as const;\nexport const ${name} = ${applyNullable(openEnum, schema)};`
+    const acceptsNull = isNullableSchema(schema) || enumValues?.includes(null)
+    return `const ${name}Known = [${known}] as const;\nexport const ${name} = ${acceptsNull ? `${openEnum}.nullable()` : openEnum};`
   }
 
   return `export const ${name} = ${applyNullable(
@@ -149,6 +157,30 @@ function buildEnum(values: unknown[]): string {
 function isNullableSchema(schema: any): boolean {
   // OpenAPI 3.0 ignores keywords next to $ref.
   return schema?.nullable === true && !schema.$ref
+}
+
+/**
+ * Whether a schema, following $refs and allOf parts, generates a nullable
+ * Zod type somewhere, which makes it unusable as a discriminated union option.
+ */
+function containsNullable(
+  schema: any,
+  schemaRegistry?: Record<string, unknown>,
+  visited = new Set<string>()
+): boolean {
+  if (schema?.$ref) {
+    const refName = extractRefName(schema.$ref)
+    if (visited.has(refName)) return false
+    visited.add(refName)
+    return containsNullable(schemaRegistry?.[refName], schemaRegistry, visited)
+  }
+  if (isNullableSchema(schema)) return true
+  return (
+    Array.isArray(schema?.allOf) &&
+    schema.allOf.some((part: unknown) =>
+      containsNullable(part, schemaRegistry, visited)
+    )
+  )
 }
 
 function applyNullable(zodType: string, schema: any): string {
@@ -545,7 +577,7 @@ function buildZodDiscriminatedUnion(
   const hasNullableOption = [
     ...schemas,
     ...Array.from(mapping?.values() ?? [], (entry) => ({ $ref: entry.ref })),
-  ].some((part) => isNullableSchema(resolveRefSchema(part, schemaRegistry)))
+  ].some((part) => containsNullable(part, schemaRegistry))
   if (hasUnmapped || hasNullableOption) {
     return `z.union([${unionParts.join(", ")}])`
   }
