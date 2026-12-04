@@ -40,6 +40,12 @@ paths:
                 enum:
                   - 1
                   - 2
+  /strip:
+    get:
+      operationId: _stripNullable
+      responses:
+        "204":
+          description: ok
 components:
   schemas:
     Item:
@@ -335,3 +341,15 @@ components:
         mapping:
           cat: "#/components/schemas/SingleShapeCat"
           dog: "#/components/schemas/Dog"
+    NotDenied:
+      nullable: true
+      allOf:
+        - type: string
+          nullable: true
+          not:
+            enum:
+              - deny
+    stripNullable:
+      type: string
+    StripNullable:
+      type: number

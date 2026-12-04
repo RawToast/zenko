@@ -11,8 +11,8 @@ import {
   type SchemaOptions,
   generateZodSchema,
   applyOptionalModifier,
-  STRIP_NULLABLE_CALL,
-  STRIP_NULLABLE_HELPER,
+  STRIP_NULLABLE,
+  stripNullableHelper,
 } from "./core/schema-generator"
 import { parseOperations } from "./core/operation-parser"
 import {
@@ -464,13 +464,8 @@ export function generateWithMetadata(
     output.push("")
   }
 
-  if (output.some((line) => line.includes(STRIP_NULLABLE_CALL))) {
-    const zodImport = output.indexOf('import { z } from "zod";')
-    output.splice(zodImport + 1, 0, "", STRIP_NULLABLE_HELPER)
-  }
-
   const result: GenerateResult = {
-    output: output.join("\n"),
+    output: insertStripNullableHelper(output.join("\n")),
   }
 
   // If using file-based helpers, include helper file information
@@ -852,4 +847,27 @@ function convertQueryParamValue(schema: any, accessor: string): string {
     default:
       return `String(${accessor})`
   }
+}
+
+/**
+ * Names the stripNullable helper so it collides with nothing in the file,
+ * and declares it after the zod import when the file uses it.
+ */
+function insertStripNullableHelper(code: string): string {
+  if (!code.includes(STRIP_NULLABLE)) return code
+  const isUsed = (name: string) =>
+    new RegExp(`(?<![\\w$])${name}(?![\\w$])`).test(
+      code.replaceAll(STRIP_NULLABLE, "")
+    )
+  let prefix = ""
+  while (isUsed(`${prefix}stripNullable`) || isUsed(`${prefix}StripNullable`)) {
+    prefix += "_"
+  }
+  const zodImport = 'import { z } from "zod";\n'
+  return code
+    .replaceAll(STRIP_NULLABLE, `${prefix}stripNullable`)
+    .replace(
+      zodImport,
+      `${zodImport}\n${stripNullableHelper(`${prefix}stripNullable`, `${prefix}StripNullable`)}\n`
+    )
 }

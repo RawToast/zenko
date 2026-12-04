@@ -177,6 +177,13 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
     expect(parses(NullableEnumIntersection, "b")).toBe(false)
   })
 
+  test("refinements survive an outer nullable", async () => {
+    const { NotDenied } = await load(file)
+    expect(parses(NotDenied, "allow")).toBe(true)
+    expect(parses(NotDenied, null)).toBe(true)
+    expect(parses(NotDenied, "deny")).toBe(false)
+  })
+
   test("$ref siblings are ignored, so allOf still merges", async () => {
     const { Merged } = await load(file)
     expect(parses(Merged, { id: 1, note: "n" })).toBe(true)
@@ -226,6 +233,74 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
     const { Refs } = generated
     expect(parses(Refs, { plain: 7, reserved: { x: "a" } })).toBe(true)
     expect(parses(Refs, { plain: "7" })).toBe(false)
+  })
+
+  test("the nullable helper keeps public names", async () => {
+    const generated = await load(file)
+    expect(parses(generated["stripNullable"], "a")).toBe(true)
+    expect(parses(generated["StripNullable"], 1)).toBe(true)
+    expect(generated["_stripNullable"]).toHaveProperty("path")
+  })
+})
+
+function generateInline(
+  name: string,
+  schemas: Record<string, unknown>,
+  openapi = "3.0.3"
+): string {
+  const file = path.join(tempDir, `${name}.ts`)
+  const inlineSpec = {
+    openapi,
+    info: { title: name, version: "1.0.0" },
+    paths: {},
+    components: { schemas },
+  } as unknown as OpenAPISpec
+  fs.writeFileSync(file, generate(inlineSpec))
+  return file
+}
+
+describe("inline specs", () => {
+  test("a false allOf part keeps its 0.2.1 output", async () => {
+    const file = generateInline(
+      "false-part",
+      { FalseFirst: { allOf: [false, { type: "number" }] } },
+      "3.1.0"
+    )
+    const { FalseFirst } = await load(file)
+    expect(parses(FalseFirst, 1)).toBe(true)
+    expect(parses(FalseFirst, {})).toBe(false)
+  })
+
+  test("spec strings never declare the nullable helper", () => {
+    const file = generateInline("helper-literal", {
+      Literal: { type: "string", enum: ["stripNullable(x)"] },
+    })
+    expect(fs.readFileSync(file, "utf8")).not.toContain("function ")
+  })
+
+  test("shared references are resolved once", async () => {
+    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+    const schemas: Record<string, unknown> = {
+      A0: { type: "object", properties: { a: { type: "string" } } },
+      B0: { type: "object", properties: { b: { type: "string" } } },
+    }
+    for (let i = 1; i <= 40; i++) {
+      for (const tag of ["A", "B"]) {
+        schemas[`${tag}${i}`] = {
+          type: "object",
+          properties: { [`${tag}${i}`]: { type: "number" } },
+          anyOf: [ref(`A${i - 1}`), ref(`B${i - 1}`)],
+        }
+      }
+    }
+    schemas["Pair"] = {
+      allOf: [
+        ref("A40"),
+        { type: "object", properties: { other: { type: "string" } } },
+      ],
+    }
+    const { Pair } = await load(generateInline("graph", schemas))
+    expect(parses(Pair, { other: "s" })).toBe(true)
   })
 })
 
