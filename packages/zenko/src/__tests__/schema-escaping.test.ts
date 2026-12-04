@@ -29,6 +29,18 @@ const spec = {
               },
             },
           },
+          "400": {
+            description: "bad request",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "array",
+                  items: { $ref: "#/components/schemas/Extra" },
+                  nullable: true,
+                },
+              },
+            },
+          },
         },
       },
     },
@@ -235,9 +247,12 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
   test("operation responses keep nullable and text enums", async () => {
     const generated = (await load(file)) as unknown as Record<
       string,
-      { response: Parser }
+      { response: Parser; errors?: Record<string, Parser> }
     >
     expect(parses(generated["listItems"]?.response, null)).toBe(true)
+    expect(parses(generated["listItems"]?.errors?.["badRequest"], null)).toBe(
+      true
+    )
     expect(parses(generated["listItems"]?.response, [{ id: 1 }])).toBe(true)
     expect(parses(generated["getCount"]?.response, "1")).toBe(true)
     expect(parses(generated["getCount"]?.response, "3")).toBe(false)

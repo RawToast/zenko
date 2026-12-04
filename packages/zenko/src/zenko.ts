@@ -743,6 +743,11 @@ function wrapTypeReference(typeName?: string): string {
   if (TYPE_KEYWORDS.has(normalized)) return normalized
   if (normalized.startsWith("typeof ")) return normalized
 
+  const nullableMatch = normalized.match(/^(.+)\.nullable\(\)$/)
+  if (nullableMatch) {
+    return `z.ZodNullable<${wrapTypeReference(nullableMatch[1])}>`
+  }
+
   const arrayMatch = normalized.match(/^z\.array\((.+)\)$/)
   if (arrayMatch) {
     return `z.ZodArray<${wrapTypeReference(arrayMatch[1])}>`
@@ -760,6 +765,11 @@ function wrapErrorValueType(typeName?: string): string {
   const normalized = typeName.trim()
   if (TYPE_KEYWORDS.has(normalized)) return normalized
   if (normalized.startsWith("typeof ")) return normalized
+
+  const nullableMatch = normalized.match(/^(.+)\.nullable\(\)$/)
+  if (nullableMatch) {
+    return `z.ZodNullable<${wrapErrorValueType(nullableMatch[1])}>`
+  }
 
   const arrayMatch = normalized.match(/^z\.array\((.+)\)$/)
   if (arrayMatch) {
