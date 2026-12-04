@@ -143,9 +143,16 @@ function isNullableSchema(schema: any): boolean {
   return schema?.nullable === true && !schema.$ref
 }
 
+function isMergeableAllOf(
+  parts: unknown[],
+  schemaRegistry?: Record<string, unknown>
+): boolean {
+  return parts.every((part) => isObjectSchema(part, schemaRegistry))
+}
+
 /**
  * Whether the Zod type generated for a schema is ZodNullable at the top
- * level: it is nullable itself, or it is an allOf whose parts all are.
+ * level. Mirrors what buildAllOf emits for allOf schemas.
  */
 function generatesNullable(
   schema: any,
@@ -164,16 +171,28 @@ function generatesNullable(
   if (isNullableSchema(schema)) return true
   if (!Array.isArray(schema?.allOf)) return false
   const parts = buildAllOfSchemas(schema)
-  return (
-    parts.length > 0 &&
+  const partsNullable = () =>
     parts.every((part) => generatesNullable(part, schemaRegistry, visited))
+  if (parts.length === 1) return partsNullable()
+  return (
+    parts.length > 1 &&
+    isMergeableAllOf(parts, schemaRegistry) &&
+    partsNullable()
   )
 }
 
+function unwrapNullable(zodType: string): string {
+  // Unwrapping a z.lazy eagerly would read the schema before it exists.
+  const lazy = zodType.match(/^z\.lazy\(\(\) => (.+)\)$/)
+  return lazy ? `z.lazy(() => ${lazy[1]}.unwrap())` : `${zodType}.unwrap()`
+}
+
 /**
- * Builds an allOf. `(A | null) & B` only admits null when every part does, so
- * nullable parts are unwrapped before joining and the result is nullable
- * only when all parts are. Object parts are merged, so later defaults win.
+ * Builds an allOf without the schema's own `nullable`, which the caller
+ * applies. Object parts are merged, so later defaults win; nullable object
+ * parts are unwrapped first, since `(A | null) & B` only admits null when
+ * every part does. Other parts are intersected as they are, which already
+ * admits null only when every part does.
  */
 function buildAllOf(
   schema: any,
@@ -182,7 +201,7 @@ function buildAllOf(
   schemaRegistry?: Record<string, unknown>,
   currentSchemaName?: string
 ): string {
-  const allOfSchemas = buildAllOfSchemas(schema)
+  const parts = buildAllOfSchemas(schema)
   const toZod = (part: any) =>
     getZodTypeFromSchema(
       part,
@@ -191,22 +210,32 @@ function buildAllOf(
       schemaRegistry,
       currentSchemaName
     )
-  if (allOfSchemas.length === 0) return "z.object({})"
-  if (allOfSchemas.length === 1) return toZod(allOfSchemas[0])
+  const ownNullable = isNullableSchema(schema)
 
-  const nullableParts = allOfSchemas.map((part) =>
+  const [onlyPart] = parts
+  if (parts.length === 0 || !onlyPart) return "z.object({})"
+  if (parts.length === 1) {
+    const zodType = toZod(onlyPart)
+    return ownNullable && generatesNullable(onlyPart, schemaRegistry)
+      ? unwrapNullable(zodType)
+      : zodType
+  }
+
+  if (!isMergeableAllOf(parts, schemaRegistry)) {
+    const [first, ...rest] = parts.map(toZod)
+    return `${first}${rest.map((part) => `.and(${part})`).join("")}`
+  }
+
+  const nullableParts = parts.map((part) =>
     generatesNullable(part, schemaRegistry)
   )
-  const allOfParts = allOfSchemas.map((part, index) =>
-    nullableParts[index] ? `${toZod(part)}.unwrap()` : toZod(part)
+  const [first, ...rest] = parts.map((part, index) =>
+    nullableParts[index] ? unwrapNullable(toZod(part)) : toZod(part)
   )
-  const shouldMerge = allOfSchemas.every((part: any) =>
-    isObjectSchema(part, schemaRegistry)
-  )
-  const joinMethod = shouldMerge ? "merge" : "and"
-  const [first, ...rest] = allOfParts
-  const joined = `${first}${rest.map((part) => `.${joinMethod}(${part})`).join("")}`
-  return nullableParts.every(Boolean) ? `${joined}.nullable()` : joined
+  const merged = `${first}${rest.map((part) => `.merge(${part})`).join("")}`
+  return nullableParts.every(Boolean) && !ownNullable
+    ? `${merged}.nullable()`
+    : merged
 }
 
 function applyNullable(zodType: string, schema: any): string {
@@ -597,7 +626,8 @@ function buildZodDiscriminatedUnion(
 
   if (unionParts.length === 0) return "z.unknown()"
   if (unionParts.length === 1) return unionParts[0] ?? "z.unknown()"
-  if (hasUnmapped) {
+  // z.discriminatedUnion only accepts object options, not intersections.
+  if (hasUnmapped || !isMergeableAllOf(mappedSchemas, schemaRegistry)) {
     return `z.union([${unionParts.join(", ")}])`
   }
   return `z.discriminatedUnion(${JSON.stringify(discriminator)}, [${unionParts.join(", ")}])`

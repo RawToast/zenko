@@ -218,3 +218,60 @@ components:
         - $ref: "#/components/schemas/Dog"
       discriminator:
         propertyName: kind
+    ChainA:
+      type: object
+      properties:
+        a:
+          type: string
+      nullable: true
+    ChainB:
+      nullable: true
+      allOf:
+        - $ref: "#/components/schemas/ChainA"
+        - type: object
+          properties:
+            b:
+              type: string
+    ChainC:
+      allOf:
+        - $ref: "#/components/schemas/ChainB"
+        - type: object
+          properties:
+            c:
+              type: string
+    AliasA:
+      nullable: true
+      allOf:
+        - $ref: "#/components/schemas/ChainA"
+    AliasMerged:
+      allOf:
+        - $ref: "#/components/schemas/AliasA"
+        - type: object
+          properties:
+            d:
+              type: string
+    NullableIntersection:
+      allOf:
+        - type: string
+          nullable: true
+        - {}
+    ShapeCat:
+      nullable: true
+      anyOf:
+        - type: object
+          properties:
+            x:
+              type: string
+        - type: object
+          properties:
+            "y":
+              type: string
+    ShapePet:
+      oneOf:
+        - $ref: "#/components/schemas/ShapeCat"
+        - $ref: "#/components/schemas/Dog"
+      discriminator:
+        propertyName: kind
+        mapping:
+          cat: "#/components/schemas/ShapeCat"
+          dog: "#/components/schemas/Dog"

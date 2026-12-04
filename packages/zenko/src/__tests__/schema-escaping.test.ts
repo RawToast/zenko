@@ -158,6 +158,19 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
     expect(parses(MergedDefaults, null)).toBe(false)
   })
 
+  test("nested nullable allOf parts merge", async () => {
+    const { ChainC, AliasMerged } = await load(file)
+    expect(parses(ChainC, { a: "x", b: "y", c: "z" })).toBe(true)
+    expect(parses(ChainC, null)).toBe(false)
+    expect(parses(AliasMerged, { a: "x", d: "w" })).toBe(true)
+  })
+
+  test("intersections admit null when every part does", async () => {
+    const { NullableIntersection } = await load(file)
+    expect(parses(NullableIntersection, null)).toBe(true)
+    expect(parses(NullableIntersection, "a")).toBe(true)
+  })
+
   test("$ref siblings are ignored, so allOf still merges", async () => {
     const { Merged } = await load(file)
     expect(parses(Merged, { id: 1, note: "n" })).toBe(true)
@@ -165,8 +178,8 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
   })
 
   test("a nullable discriminated union option still validates", async () => {
-    const { Pet, NestedPet, InheritedPet } = await load(file)
-    for (const parser of [Pet, NestedPet, InheritedPet]) {
+    const { Pet, NestedPet, InheritedPet, ShapePet } = await load(file)
+    for (const parser of [Pet, NestedPet, InheritedPet, ShapePet]) {
       expect(parses(parser, { kind: "cat" })).toBe(true)
       expect(parses(parser, { kind: "dog" })).toBe(true)
       expect(parses(parser, { kind: "bird" })).toBe(false)
@@ -200,5 +213,31 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
     const { Refs } = generated
     expect(parses(Refs, { plain: 7, reserved: { x: "a" } })).toBe(true)
     expect(parses(Refs, { plain: "7" })).toBe(false)
+  })
+})
+
+describe("recursive nullable allOf", () => {
+  test("loads and validates", async () => {
+    const file = path.join(tempDir, "recursive.ts")
+    const recursiveSpec = {
+      openapi: "3.0.3",
+      info: { title: "Recursive", version: "1.0.0" },
+      paths: {},
+      components: {
+        schemas: {
+          Node: {
+            type: "object",
+            nullable: true,
+            properties: {
+              child: { allOf: [{ $ref: "#/components/schemas/Node" }, {}] },
+            },
+          },
+        },
+      },
+    } as unknown as OpenAPISpec
+    fs.writeFileSync(file, generate(recursiveSpec))
+    const { Node } = await load(file)
+    expect(parses(Node, { child: {} })).toBe(true)
+    expect(parses(Node, null)).toBe(true)
   })
 })

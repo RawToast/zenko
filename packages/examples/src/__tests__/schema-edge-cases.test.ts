@@ -4,13 +4,16 @@ import {
   __default,
   _default,
   async,
+  ChainC,
   getCount,
   InheritedPet,
   LegacyStatus,
   listItems,
   type ListItemsResponse,
   MergedDefaults,
+  NullableIntersection,
   Pet,
+  ShapePet,
   State,
   Tagged,
 } from "~/schema/schema-edge-cases.gen"
@@ -24,7 +27,7 @@ describe("schema edge cases spec", () => {
   })
 
   it("validates discriminated unions with nullable options", () => {
-    for (const union of [Pet, InheritedPet]) {
+    for (const union of [Pet, InheritedPet, ShapePet]) {
       expect(union.safeParse({ kind: "cat" }).success).toBe(true)
       expect(union.safeParse({ kind: "dog" }).success).toBe(true)
       expect(union.safeParse({ kind: "bird" }).success).toBe(false)
@@ -35,6 +38,12 @@ describe("schema edge cases spec", () => {
     expect(MergedDefaults.parse({})).toEqual({ name: "second" })
     expect(Tagged.safeParse({ id: 1, tag: "a" }).success).toBe(true)
     expect(Tagged.safeParse(null).success).toBe(false)
+    expect(ChainC.parse({ a: "x", b: "y", c: "z" })).toEqual({
+      a: "x",
+      b: "y",
+      c: "z",
+    })
+    expect(NullableIntersection.safeParse(null).success).toBe(true)
   })
 
   it("keeps an open enum open when it lists null", () => {
