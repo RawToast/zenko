@@ -19,12 +19,20 @@
     "nuke": "rimraf --glob '**/node_modules' --glob '**/dist' --glob '**/coverage' --glob 'packages/examples/**/*.gen.ts'"
   },
   "devDependencies": {
-    "bun-scan": "1.1.0",
+    "bun-scan": "1.1.3",
     "oxfmt": "0.32.0",
     "oxlint": "1.47.0",
     "oxlint-tsgolint": "0.12.2",
-    "rimraf": "6.1.2",
-    "turbo": "2.8.9"
+    "rimraf": "6.1.4",
+    "turbo": "2.10.8"
+  },
+  "overrides": {
+    "esbuild": "0.28.2",
+    "picomatch": "4.0.7",
+    "rollup": "4.69.0",
+    "tinypool": "2.2.0",
+    "uuid": "11.1.1",
+    "ws": "8.23.1"
   },
   "engines": {
     "bun": ">=1.2.22"
