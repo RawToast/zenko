@@ -351,7 +351,8 @@ function resolveResponseType(
   if (schema.type === "array" && schema.items?.$ref) {
     const itemRef = extractRefName(schema.items.$ref)
     const sanitizedItemRef = nameMap?.get(itemRef) || itemRef
-    return `z.array(${sanitizedItemRef})`
+    const arrayType = `z.array(${sanitizedItemRef})`
+    return schema.nullable === true ? `${arrayType}.nullable()` : arrayType
   }
   if (schema.allOf && Array.isArray(schema.allOf)) {
     return fallbackName

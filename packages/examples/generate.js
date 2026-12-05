@@ -3,7 +3,9 @@ import { dirname, resolve } from "path"
 import {
   authApiYamlPath,
   enumDemoYamlPath,
+  issue86JsonPath,
   petstoreYamlPath,
+  schemaEdgeCasesYamlPath,
   tictactoeYamlPath,
   trainTravelYamlPath,
 } from "@zenko/specs"
@@ -12,7 +14,9 @@ import { generate } from "zenko"
 const specInputPaths = {
   "auth-api.yaml": authApiYamlPath,
   "enum-demo.yaml": enumDemoYamlPath,
+  "issue-86.json": issue86JsonPath,
   "petstore.yaml": petstoreYamlPath,
+  "schema-edge-cases.yaml": schemaEdgeCasesYamlPath,
   "tictactoe.yaml": tictactoeYamlPath,
   "train-travel.yaml": trainTravelYamlPath,
 }
@@ -86,12 +90,21 @@ try {
     openEnums: ["ProductStatus"], // Make ProductStatus open, Category remains closed
   })
 
+  const issue86Success = generateSchema("issue-86.json", "issue-86.gen.ts")
+  const schemaEdgeCasesSuccess = generateSchema(
+    "schema-edge-cases.yaml",
+    "schema-edge-cases.gen.ts",
+    { openEnums: ["State"] }
+  )
+
   if (
     !petstoreSuccess ||
     !trainTravelSuccess ||
     !authApiSuccess ||
     !tictactoeSuccess ||
-    !enumDemoSuccess
+    !enumDemoSuccess ||
+    !issue86Success ||
+    !schemaEdgeCasesSuccess
   ) {
     process.exit(1)
   }

@@ -1,0 +1,22 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Test", "version": "1.0.0" },
+  "paths": {},
+  "components": {
+    "schemas": {
+      "Item": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "status": { "type": "string", "enum": ["say \"hi\"", "back\\slash"] },
+          "level": { "type": "integer", "enum": [1, 2, -3] },
+          "name": { "type": "string", "nullable": true }
+        }
+      },
+      "default": {
+        "type": "object",
+        "properties": { "x": { "type": "string" } }
+      }
+    }
+  }
+}
