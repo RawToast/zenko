@@ -1,6 +1,7 @@
 import { topologicalSort } from "./utils/topological-sort"
 import {
   buildSchemaNameMap,
+  runtimeExportableSchemaNames,
   formatPropertyName,
   isValidJSIdentifier,
 } from "./utils/property-name"
@@ -181,6 +182,9 @@ export function generateWithMetadata(
       output.push(
         `export type ${sanitizedName} = z.infer<typeof ${sanitizedName}>;`
       )
+      if (runtimeExportableSchemaNames.has(name)) {
+        output.push(`export { ${sanitizedName} as ${name} };`)
+      }
       output.push("")
     }
   }

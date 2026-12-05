@@ -233,6 +233,7 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
     expect(parses(generated["__default"], { x: "a" })).toBe(true)
     expect(parses(generated["_default"], 7)).toBe(true)
     expect(parses(generated["_string"], "a")).toBe(true)
+    expect(parses(generated["string"], "a")).toBe(true)
     expect(parses(generated["report_1Day"], "a")).toBe(true)
     expect(parses(generated["async"], "a")).toBe(true)
     expect(parses(generated["int"], 1)).toBe(true)

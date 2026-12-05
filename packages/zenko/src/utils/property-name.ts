@@ -94,6 +94,25 @@ export function formatPropertyName(name: string): string {
   return isValidJSIdentifier(name) ? name : JSON.stringify(name)
 }
 
+/**
+ * Reserved names that JavaScript still accepts as an export. 0.2.1 emitted
+ * them unchanged, which ran but failed type-checking, so generated code
+ * re-exports the renamed schema under the original name.
+ */
+export const runtimeExportableSchemaNames: ReadonlySet<string> = new Set([
+  "any",
+  "as",
+  "bigint",
+  "boolean",
+  "never",
+  "number",
+  "object",
+  "string",
+  "symbol",
+  "undefined",
+  "unknown",
+])
+
 // Names TypeScript rejects as both a `const` and a `type` name in a module,
 // plus `z`, which would shadow the zod import.
 const reservedSchemaNames = new Set([
