@@ -296,12 +296,16 @@ describe("inline specs", () => {
         Status: { enum: ["ready", 1] },
         Shape: { enum: ["inherit", { enabled: false }, ["read", "write"]] },
         Count: { enum: [1, 2] },
+        HttpStatus: {
+          type: "integer",
+          enum: Array.from({ length: 64 }, (_, i) => 200 + i),
+        },
       },
       "3.1.0",
-      { openEnums: ["Retry", "Status", "Shape", "Count"] }
+      { openEnums: ["Retry", "Status", "Shape", "Count", "HttpStatus"] }
     )
     expect(typeErrors(file)).toEqual([])
-    const { Retry, Status, Shape, Count } = (await load(
+    const { Retry, Status, Shape, Count, HttpStatus } = (await load(
       file
     )) as unknown as Record<string, { parse: (value: unknown) => unknown }>
     expect(Retry?.parse(false)).toBe(false)
@@ -317,6 +321,8 @@ describe("inline specs", () => {
     expect(Count?.parse(2)).toBe(2)
     expect(Count?.parse("2")).toBe("2")
     expect(Count?.parse("9")).toBe("Unknown:9")
+    expect(HttpStatus?.parse(263)).toBe(263)
+    expect(HttpStatus?.parse("999")).toBe("Unknown:999")
   })
 
   test("open enum prefixes are emitted literally", async () => {

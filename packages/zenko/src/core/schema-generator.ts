@@ -69,9 +69,14 @@ export function generateZodSchema(
       .filter(
         (value) => isPrimitiveConstValue(value) && typeof value !== "string"
       )
-      .map((value) => `.or(z.literal(${JSON.stringify(value)}))`)
-      .join("")
-    const openEnum = `z.enum(${name}Known)${literals}.or(\n  z.string().transform((v): \`${p}\${string}\` => \`${p}\${v}\`)\n)`
+      .map((value) => `z.literal(${JSON.stringify(value)})`)
+    const unknownString = `z.string().transform((v): \`${p}\${string}\` => \`${p}\${v}\`)`
+    // One flat union: chained .or() nests a type per member, which a long
+    // numeric enum turns into TS2589.
+    const openEnum =
+      literals.length > 0
+        ? `z.union([\n  z.enum(${name}Known),\n${literals.map((literal) => `  ${literal},\n`).join("")}  ${unknownString},\n])`
+        : `z.enum(${name}Known).or(\n  ${unknownString}\n)`
     const acceptsNull = isNullableSchema(schema) || enumValues?.includes(null)
     return `const ${name}Known = [${known}] as const;\nexport const ${name} = ${acceptsNull ? `${openEnum}.nullable()` : openEnum};`
   }
