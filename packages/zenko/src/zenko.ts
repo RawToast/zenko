@@ -1,5 +1,9 @@
 import { topologicalSort } from "./utils/topological-sort"
-import { formatPropertyName, isValidJSIdentifier } from "./utils/property-name"
+import {
+  buildSchemaNameMap,
+  formatPropertyName,
+  isValidJSIdentifier,
+} from "./utils/property-name"
 import { toCamelCase, capitalize } from "./utils/string-utils"
 import {
   toZodValueReference,
@@ -12,6 +16,8 @@ import {
   type SchemaOptions,
   generateZodSchema,
   applyOptionalModifier,
+  STRIP_NULLABLE,
+  stripNullableHelper,
 } from "./core/schema-generator"
 import { parseOperations } from "./core/operation-parser"
 import {
@@ -187,27 +193,34 @@ export function generateWithMetadata(
     optionalType: typesConfig.optionalType,
     openEnums: enumConfig.open,
     openEnumPrefix: enumConfig.prefix,
+    nullableSchemas: new Set(),
+    nullAcceptingSchemas: new Set(),
   }
 
   spec = normalizeSpecForSchemaVersion(spec, schemaVersion)
 
   output.push('import { z } from "zod";')
 
-  // Create mapping from original names to sanitized names
-  const nameMap = new Map<string, string>()
-  if (spec.components?.schemas) {
-    for (const name of Object.keys(spec.components.schemas)) {
-      nameMap.set(name, toCamelCase(name))
-    }
-  }
-
-  // Parse all operations early for tree-shaking
-  let operations = parseOperations(spec, nameMap)
-
+  const filtered = operationIds && operationIds.length > 0
   // Filter by exact IDs first, then by the identifiers emitted by the generator.
-  if (operationIds && operationIds.length > 0) {
-    operations = selectOperations(operations, operationIds)
+  const operationsFor = (map: Map<string, string>) => {
+    const parsed = parseOperations(spec, map)
+    return filtered ? selectOperations(parsed, operationIds) : parsed
   }
+
+  // Name only the schemas this client emits, so an unselected schema
+  // cannot take a name from a selected one.
+  const componentNames = Object.keys(spec.components?.schemas ?? {})
+  const schemasToGenerate = filtered
+    ? collectReferencedSchemas(
+        operationsFor(buildSchemaNameMap(componentNames)),
+        spec
+      )
+    : new Set(componentNames)
+  const nameMap = buildSchemaNameMap(
+    componentNames.filter((name) => schemasToGenerate.has(name))
+  )
+  const operations = operationsFor(nameMap)
   assertUniqueOperationNames(operations)
 
   // Generate helper types import right after Zod import
@@ -218,12 +231,6 @@ export function generateWithMetadata(
   if (spec.components?.schemas) {
     output.push("// Generated Zod Schemas")
     output.push("")
-
-    // Determine which schemas to generate
-    const schemasToGenerate =
-      operationIds && operationIds.length > 0
-        ? new Set(collectReferencedSchemas(operations, spec))
-        : new Set(Object.keys(spec.components.schemas))
 
     // Sort schemas by dependencies (topological sort)
     const sortedSchemas = topologicalSort(spec.components.schemas).filter(
@@ -244,7 +251,6 @@ export function generateWithMetadata(
         )
       )
       output.push("")
-      // Export inferred type
       output.push(
         `export type ${sanitizedName} = z.infer<typeof ${sanitizedName}>;`
       )
@@ -537,7 +543,7 @@ export function generateWithMetadata(
   generateOperationMetadata(output, operations)
 
   const result: GenerateResult = {
-    output: output.join("\n"),
+    output: insertStripNullableHelper(output.join("\n")),
   }
 
   // If using file-based helpers, include helper file information
@@ -867,6 +873,11 @@ function wrapTypeReference(typeName?: string): string {
   if (zodType) return zodType
   if (normalized.startsWith("typeof ")) return normalized
 
+  const nullableMatch = normalized.match(/^(.+)\.nullable\(\)$/)
+  if (nullableMatch) {
+    return `z.ZodNullable<${wrapTypeReference(nullableMatch[1])}>`
+  }
+
   const arrayMatch = normalized.match(/^z\.array\((.+)\)$/)
   if (arrayMatch) {
     return `z.ZodArray<${wrapTypeReference(arrayMatch[1])}>`
@@ -886,6 +897,11 @@ function wrapErrorValueType(typeName?: string): string {
   const zodType = typeKeywordToZodType(normalized)
   if (zodType) return zodType
   if (normalized.startsWith("typeof ")) return normalized
+
+  const nullableMatch = normalized.match(/^(.+)\.nullable\(\)$/)
+  if (nullableMatch) {
+    return `z.ZodNullable<${wrapErrorValueType(nullableMatch[1])}>`
+  }
 
   const arrayMatch = normalized.match(/^z\.array\((.+)\)$/)
   if (arrayMatch) {
@@ -961,4 +977,27 @@ function convertQueryParamValue(schema: any, accessor: string): string {
     default:
       return `String(${accessor})`
   }
+}
+
+/**
+ * Names the stripNullable helper so it collides with nothing in the file,
+ * and declares it after the zod import when the file uses it.
+ */
+function insertStripNullableHelper(code: string): string {
+  if (!code.includes(STRIP_NULLABLE)) return code
+  const isUsed = (name: string) =>
+    new RegExp(`(?<![\\w$])${name}(?![\\w$])`).test(
+      code.replaceAll(STRIP_NULLABLE, "")
+    )
+  let prefix = ""
+  while (isUsed(`${prefix}stripNullable`) || isUsed(`${prefix}StripNullable`)) {
+    prefix += "_"
+  }
+  const zodImport = 'import { z } from "zod";\n'
+  return code
+    .replaceAll(STRIP_NULLABLE, `${prefix}stripNullable`)
+    .replace(
+      zodImport,
+      `${zodImport}\n${stripNullableHelper(`${prefix}stripNullable`, `${prefix}StripNullable`)}\n`
+    )
 }

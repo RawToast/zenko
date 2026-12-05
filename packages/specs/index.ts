@@ -20,6 +20,7 @@ export const formDataYamlPath = resourcePath("form-data.yaml")
 export const inlineResponseArrayYamlPath = resourcePath(
   "inline-response-array.yaml"
 )
+export const issue86JsonPath = resourcePath("issue-86.json")
 export const mixedHeadersYamlPath = resourcePath("mixed-headers.yaml")
 export const nullableAllOfErrorsYamlPath = resourcePath(
   "nullable-allof-errors.yaml"
@@ -34,6 +35,7 @@ export const oneOfDiscriminatorYamlPath = resourcePath(
 export const optionalHeadersYamlPath = resourcePath("optional-headers.yaml")
 export const petstoreYamlPath = resourcePath("petstore.yaml")
 export const propertyMetadataYamlPath = resourcePath("property-metadata.yaml")
+export const schemaEdgeCasesYamlPath = resourcePath("schema-edge-cases.yaml")
 export const stringFormatsYamlPath = resourcePath("string-formats.yaml")
 export const tictactoeYamlPath = resourcePath("tictactoe.yaml")
 export const trainTravelYamlPath = resourcePath("train-travel.yaml")

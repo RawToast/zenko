@@ -1,3 +1,5 @@
+import { toCamelCase } from "./string-utils"
+
 /**
  * Checks if a string is a valid JavaScript identifier
  */
@@ -89,5 +91,124 @@ export function isValidJSIdentifier(name: string): boolean {
  * Quotes the name if it's not a valid JavaScript identifier
  */
 export function formatPropertyName(name: string): string {
-  return isValidJSIdentifier(name) ? name : `"${name}"`
+  return isValidJSIdentifier(name) ? name : JSON.stringify(name)
+}
+
+// Names TypeScript rejects as a `const` in a module or as a `type` alias,
+// plus `z`, which would shadow the zod import.
+const reservedSchemaNames = new Set([
+  "any",
+  "as",
+  "bigint",
+  "boolean",
+  "never",
+  "number",
+  "object",
+  "string",
+  "symbol",
+  "undefined",
+  "unknown",
+  "arguments",
+  "await",
+  "break",
+  "case",
+  "catch",
+  "class",
+  "const",
+  "continue",
+  "debugger",
+  "default",
+  "delete",
+  "do",
+  "else",
+  "enum",
+  "eval",
+  "export",
+  "extends",
+  "false",
+  "finally",
+  "for",
+  "function",
+  "if",
+  "implements",
+  "import",
+  "in",
+  "instanceof",
+  "interface",
+  "let",
+  "new",
+  "null",
+  "package",
+  "private",
+  "protected",
+  "public",
+  "return",
+  "static",
+  "super",
+  "switch",
+  "this",
+  "throw",
+  "true",
+  "try",
+  "typeof",
+  "var",
+  "void",
+  "while",
+  "with",
+  "yield",
+  "z",
+])
+
+function isUsableSchemaName(name: string): boolean {
+  return (
+    /^[\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*$/u.test(name) &&
+    !reservedSchemaNames.has(name)
+  )
+}
+
+/**
+ * Maps each component schema name to a unique identifier usable as both a
+ * `const` and a `type` name. Names that are already usable claim their
+ * identifier first, then camelCased names that are usable. The rest have
+ * invalid characters replaced with `_` and get `_` prefixes until they are
+ * usable and unique.
+ */
+export function buildSchemaNameMap(names: string[]): Map<string, string> {
+  const nameMap = new Map<string, string>()
+  const taken = new Set<string>()
+  const claim = (name: string, identifier: string) => {
+    nameMap.set(name, identifier)
+    taken.add(identifier)
+  }
+
+  for (const name of names) {
+    if (isUsableSchemaName(name) && toCamelCase(name) === name) {
+      claim(name, name)
+    }
+  }
+
+  for (const name of names) {
+    const identifier = toCamelCase(name)
+    if (
+      !nameMap.has(name) &&
+      isUsableSchemaName(identifier) &&
+      !taken.has(identifier)
+    ) {
+      claim(name, identifier)
+    }
+  }
+
+  for (const name of names) {
+    if (nameMap.has(name)) continue
+    let identifier = toCamelCase(name).replace(
+      /[^\p{ID_Continue}$\u200C\u200D]/gu,
+      "_"
+    )
+    while (!isUsableSchemaName(identifier) || taken.has(identifier)) {
+      identifier = `_${identifier}`
+    }
+    claim(name, identifier)
+  }
+
+  return nameMap
 }
