@@ -28,15 +28,16 @@ export function isOpenEnum(
  */
 export function applyOptionalModifier(
   zodType: string,
-  optionalType: "optional" | "nullable" | "nullish"
+  optionalType: "optional" | "nullable" | "nullish",
+  nullable = false
 ): string {
   switch (optionalType) {
     case "optional":
       return `${zodType}.optional()`
     case "nullable":
-      return `${zodType}.nullable()`
+      return nullable ? zodType : `${zodType}.nullable()`
     case "nullish":
-      return `${zodType}.nullish()`
+      return nullable ? `${zodType}.optional()` : `${zodType}.nullish()`
   }
 }
 
@@ -59,8 +60,7 @@ export function generateZodSchema(
     ? schema.enum
     : undefined
   const knownValues = enumValues?.filter((value) => value !== null)
-  // An enum whose only member is null stays closed; an empty one accepts
-  // every string as unknown, like 0.2.1.
+  // An enum whose only member is null stays closed.
   if (
     enumValues &&
     knownValues &&
@@ -70,8 +70,8 @@ export function generateZodSchema(
     const p = escapeTemplateText(options.openEnumPrefix)
     // 0.2.1 matched every member by its string form; numbers and booleans
     // now also match as themselves.
-    const known = [...new Set(enumValues.map(legacyEnumString))]
-      .map((value) => JSON.stringify(value))
+    const known = enumValues
+      .map((value) => JSON.stringify(legacyEnumString(value)))
       .join(", ")
     const members = knownValues
       .filter(
@@ -80,18 +80,14 @@ export function generateZodSchema(
       .map((value) => `z.literal(${JSON.stringify(value)})`)
     const unknownString = `z.string().transform((v): \`${p}\${string}\` => \`${p}\${v}\`)`
     // One flat union: chained .or() nests a type per member, which a long
-    // numeric enum turns into TS2589.
+    // numeric enum turns into TS2589. The first two options stay where 0.2.1
+    // put them.
     const openEnum =
-      enumValues.length === 0
-        ? unknownString
-        : members.length > 0
-          ? `z.union([\n  z.enum(${name}Known),\n${members.map((member) => `  ${member},\n`).join("")}  ${unknownString},\n])`
-          : `z.enum(${name}Known).or(\n  ${unknownString}\n)`
+      members.length > 0
+        ? `z.union([\n  z.enum(${name}Known),\n  ${unknownString},\n${members.map((member) => `  ${member},\n`).join("")}])`
+        : `z.enum(${name}Known).or(\n  ${unknownString}\n)`
     const acceptsNull = isNullableSchema(schema) || enumValues.includes(null)
-    const declaration = `export const ${name} = ${acceptsNull ? `${openEnum}.nullable()` : openEnum};`
-    return enumValues.length === 0
-      ? declaration
-      : `const ${name}Known = [${known}] as const;\n${declaration}`
+    return `const ${name}Known = [${known}] as const;\nexport const ${name} = ${acceptsNull ? `${openEnum}.nullable()` : openEnum};`
   }
 
   return `export const ${name} = ${applyNullable(
@@ -156,13 +152,9 @@ function isStringEnum(values: unknown): values is string[] {
  * themselves; objects and arrays keep the string 0.2.1 matched them by.
  */
 function enumMembers(values: unknown[]): unknown[] {
-  return [
-    ...new Set(
-      values.map((value) =>
-        isPrimitiveConstValue(value) ? value : legacyEnumString(value)
-      )
-    ),
-  ]
+  return values.map((value) =>
+    isPrimitiveConstValue(value) ? value : legacyEnumString(value)
+  )
 }
 
 /**
@@ -997,7 +989,15 @@ export function buildZodObject(
     // "nullish" optionalType. When optionalType is "nullable", the field must
     // be present (but may be null), so .default() would break those semantics
     // by accepting undefined input.
-    const withOptional = applyOptionalModifier(baseType, options.optionalType)
+    // A lazy reference is not a ZodNullable even when its target is.
+    const nullable =
+      !baseType.startsWith("z.lazy(") &&
+      generatesNullable(propSchema, schemaRegistry)
+    const withOptional = applyOptionalModifier(
+      baseType,
+      options.optionalType,
+      nullable
+    )
     const withDefault =
       options.optionalType !== "nullable"
         ? applyDefaultModifier(withOptional, propSchema as any)

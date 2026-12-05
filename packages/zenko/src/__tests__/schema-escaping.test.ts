@@ -350,7 +350,7 @@ describe("inline specs", () => {
     )
     fs.appendFileSync(
       file,
-      'export const access: string = Access.parse("read,write");\n'
+      '\nexport const access: string = Access.parse("read,write");\n'
     )
     expect(typeErrors(file)).toEqual([])
     const { CachePolicy, Access, Limit, Settings } = await load(file)
@@ -380,7 +380,7 @@ describe("inline specs", () => {
     })
     fs.appendFileSync(
       file,
-      "export const modes: readonly string[] = Wrapper.shape.mode.options;\n"
+      "\nexport const modes: readonly string[] = Wrapper.shape.mode.options;\n"
     )
     expect(typeErrors(file)).toEqual([])
     const { Wrapper } = await load(file)
@@ -401,6 +401,10 @@ describe("inline specs", () => {
       "3.0.3",
       { openEnums: true }
     )
+    fs.appendFileSync(
+      file,
+      "\nexport const known: readonly string[] = Upcoming.options[0].options;\n"
+    )
     expect(typeErrors(file)).toEqual([])
     const { Upcoming } = (await load(file)) as unknown as Record<
       string,
@@ -408,6 +412,55 @@ describe("inline specs", () => {
     >
     expect(Upcoming?.parse("draft")).toBe("Unknown:draft")
   })
+
+  test("open enums keep the 0.2.1 option order", async () => {
+    const file = generateInline(
+      "open-order",
+      { Count: { enum: [1, 2] } },
+      "3.1.0",
+      { openEnums: true }
+    )
+    fs.appendFileSync(
+      file,
+      '\nexport const draft: string = Count.options[1].parse("draft");\n'
+    )
+    expect(typeErrors(file)).toEqual([])
+    const { draft } = (await load(file)) as unknown as { draft: string }
+    expect(draft).toBe("Unknown:draft")
+  })
+
+  for (const optionalType of ["nullable", "nullish"] as const) {
+    test(`optional nullable fields keep one nullable layer (${optionalType})`, async () => {
+      const file = generateInline(
+        `optional-${optionalType}`,
+        {
+          Nickname: { type: "string", nullable: true },
+          Profile: {
+            type: "object",
+            properties: {
+              mode: { type: "string", nullable: true, enum: ["read", "write"] },
+              nickname: { $ref: "#/components/schemas/Nickname" },
+              plain: { type: "string" },
+            },
+          },
+        },
+        "3.0.3",
+        { types: { optionalType } }
+      )
+      const unwrap =
+        optionalType === "nullish" ? ".unwrap().unwrap()" : ".unwrap()"
+      fs.appendFileSync(
+        file,
+        `\nexport const modes: readonly string[] = Profile.shape.mode${unwrap}.options;\n` +
+          `export const nick: string = Profile.shape.nickname${unwrap}.min(2).parse("Ada");\n` +
+          `export const plain: string | null | undefined = Profile.shape.plain.parse(null);\n`
+      )
+      expect(typeErrors(file)).toEqual([])
+      const generated = (await load(file)) as unknown as Record<string, unknown>
+      expect(generated["modes"]).toEqual(["read", "write"])
+      expect(generated["nick"]).toBe("Ada")
+    })
+  }
 
   test("open enum prefixes are emitted literally", async () => {
     const unknownPrefix = "\u0000stripNullable`${x}\\"
