@@ -288,22 +288,22 @@ describe("inline specs", () => {
     expect(fs.readFileSync(file, "utf8")).not.toContain("function ")
   })
 
-  test("open enums keep members that are not strings", async () => {
+  test("open enums keep 0.2.1 strings and real literals", async () => {
     const file = generateInline(
       "mixed-open",
       {
         Retry: { enum: [false, "linear", null] },
         Status: { enum: ["ready", 1] },
         Shape: { enum: ["inherit", { enabled: false }, ["read", "write"]] },
+        Count: { enum: [1, 2] },
       },
       "3.1.0",
-      { openEnums: ["Retry", "Status", "Shape"] }
+      { openEnums: ["Retry", "Status", "Shape", "Count"] }
     )
     expect(typeErrors(file)).toEqual([])
-    const { Retry, Status, Shape } = (await load(file)) as unknown as Record<
-      string,
-      { parse: (value: unknown) => unknown }
-    >
+    const { Retry, Status, Shape, Count } = (await load(
+      file
+    )) as unknown as Record<string, { parse: (value: unknown) => unknown }>
     expect(Retry?.parse(false)).toBe(false)
     expect(Retry?.parse(null)).toBe(null)
     expect(Retry?.parse("linear")).toBe("linear")
@@ -312,6 +312,11 @@ describe("inline specs", () => {
     expect(Status?.parse("future")).toBe("Unknown:future")
     expect(Shape?.parse("inherit")).toBe("inherit")
     expect(Shape?.parse("read")).toBe("Unknown:read")
+    expect(Retry?.parse("false")).toBe("false")
+    expect(Status?.parse("1")).toBe("1")
+    expect(Count?.parse(2)).toBe(2)
+    expect(Count?.parse("2")).toBe("2")
+    expect(Count?.parse("9")).toBe("Unknown:9")
   })
 
   test("open enum prefixes are emitted literally", async () => {

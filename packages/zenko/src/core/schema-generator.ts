@@ -57,30 +57,23 @@ export function generateZodSchema(
   const enumValues: unknown[] | undefined = Array.isArray(schema.enum)
     ? schema.enum
     : undefined
-  const nonNullValues = enumValues?.filter((value) => value !== null)
-  // Object and array members cannot be literals; like 0.2.1, an open enum
-  // matches them by their string form.
-  const hasObjectMembers = !isPrimitiveEnum(nonNullValues ?? [])
-  const knownValues = hasObjectMembers
-    ? nonNullValues?.map(legacyEnumString)
-    : nonNullValues
-  if (
-    knownValues?.some((value) => typeof value === "string") &&
-    isOpenEnum(name, options.openEnums)
-  ) {
+  const knownValues = enumValues?.filter((value) => value !== null)
+  if (knownValues?.length && isOpenEnum(name, options.openEnums)) {
     const p = escapeTemplateText(options.openEnumPrefix)
-    const unknownString = `z.string().transform((v): \`${p}\${string}\` => \`${p}\${v}\`)`
-    const nullable = (zodType: string) =>
-      isNullableSchema(schema) || enumValues?.includes(null)
-        ? `${zodType}.nullable()`
-        : zodType
-    if (!isStringEnum(knownValues)) {
-      // Other members keep their literals, so `false` still validates.
-      return `export const ${name} = ${nullable(`${buildEnum(knownValues)}.or(\n  ${unknownString}\n)`)};`
-    }
-    const known = knownValues.map((v) => JSON.stringify(v)).join(", ")
-    const openEnum = `z.enum(${name}Known).or(\n  ${unknownString}\n)`
-    return `const ${name}Known = [${known}] as const;\nexport const ${name} = ${nullable(openEnum)};`
+    // 0.2.1 matched every member by its string form; numbers and booleans
+    // now also match as themselves.
+    const known = [...new Set(knownValues.map(legacyEnumString))]
+      .map((value) => JSON.stringify(value))
+      .join(", ")
+    const literals = knownValues
+      .filter(
+        (value) => isPrimitiveConstValue(value) && typeof value !== "string"
+      )
+      .map((value) => `.or(z.literal(${JSON.stringify(value)}))`)
+      .join("")
+    const openEnum = `z.enum(${name}Known)${literals}.or(\n  z.string().transform((v): \`${p}\${string}\` => \`${p}\${v}\`)\n)`
+    const acceptsNull = isNullableSchema(schema) || enumValues?.includes(null)
+    return `const ${name}Known = [${known}] as const;\nexport const ${name} = ${acceptsNull ? `${openEnum}.nullable()` : openEnum};`
   }
 
   return `export const ${name} = ${applyNullable(
