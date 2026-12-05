@@ -485,6 +485,46 @@ describe("inline specs", () => {
     })
   }
 
+  test("inline bodies keep one nullable layer", async () => {
+    const body = {
+      content: {
+        "application/json": {
+          schema: {
+            type: "object",
+            properties: {
+              nickname: { $ref: "#/components/schemas/Nickname" },
+            },
+          },
+        },
+      },
+    }
+    const file = path.join(tempDir, "inline-bodies.ts")
+    const spec = {
+      openapi: "3.0.3",
+      info: { title: "inline bodies", version: "1.0.0" },
+      paths: {
+        "/profile": {
+          post: {
+            operationId: "createProfile",
+            requestBody: body,
+            responses: { "200": { description: "ok", ...body } },
+          },
+        },
+      },
+      components: { schemas: { Nickname: { type: "string", nullable: true } } },
+    } as unknown as OpenAPISpec
+    fs.writeFileSync(
+      file,
+      generate(spec, { types: { optionalType: "nullish" } }) +
+        '\nexport const request: string = CreateProfileRequest.shape.nickname.unwrap().unwrap().min(2).parse("Ada");\n' +
+        'export const response: string = CreateProfileResponse.shape.nickname.unwrap().unwrap().min(2).parse("Ada");\n'
+    )
+    expect(typeErrors(file)).toEqual([])
+    const generated = (await load(file)) as unknown as Record<string, unknown>
+    expect(generated["request"]).toBe("Ada")
+    expect(generated["response"]).toBe("Ada")
+  })
+
   test("open enum prefixes are emitted literally", async () => {
     const unknownPrefix = "\u0000stripNullable`${x}\\"
     const file = generateInline(
