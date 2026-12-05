@@ -532,7 +532,9 @@ describe("inline specs", () => {
     } as unknown as OpenAPISpec
     fs.writeFileSync(
       file,
-      generate(spec, { types: { optionalType: "nullish" } }) +
+      generate(spec, {
+        types: { optionalType: "nullish", helpers: "inline" },
+      }) +
         '\nexport const request: string = CreateProfileRequest.shape.nickname.unwrap().unwrap().min(2).parse("Ada");\n' +
         'export const response: string = CreateProfileResponse.shape.nickname.unwrap().unwrap().min(2).parse("Ada");\n'
     )
