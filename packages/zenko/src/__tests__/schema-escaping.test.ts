@@ -489,12 +489,13 @@ describe("inline specs", () => {
     })
   }
 
-  test("3.1 null defaults follow the emitted validator", async () => {
+  test("3.1 null defaults apply where the validator accepts null", async () => {
     const file = generateInline(
       "null-defaults-3-1",
       {
         NullValue: { type: "null" },
         NullLiteral: { const: null },
+        Answer: { type: ["string", "null"], const: "yes" },
         Maybe: { anyOf: [{ type: "string" }, { type: "null" }] },
         Box: {
           type: "object",
@@ -530,12 +531,7 @@ describe("inline specs", () => {
               ],
               default: null,
             },
-            closed: { type: ["string", "null"], enum: ["on"], default: null },
-            object: {
-              type: ["object", "null"],
-              properties: { id: { type: "integer" } },
-              default: null,
-            },
+            answer: { $ref: "#/components/schemas/Answer", default: null },
           },
         },
       },

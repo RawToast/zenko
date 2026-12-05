@@ -92,7 +92,7 @@ export function generateZodSchema(
         : `z.enum(${name}Known).or(\n  ${unknownString}\n)`
     const acceptsNull = isNullableSchema(schema) || enumValues.includes(null)
     const zodType = acceptsNull ? `${openEnum}.nullable()` : openEnum
-    recordNullability(name, zodType, schema, options)
+    recordNullability(name, zodType, options)
     return `const ${name}Known = [${known}] as const;\nexport const ${name} = ${zodType};`
   }
 
@@ -101,18 +101,17 @@ export function generateZodSchema(
     schema,
     options
   )
-  recordNullability(name, zodType, schema, options)
+  recordNullability(name, zodType, options)
   return `export const ${name} = ${zodType};`
 }
 
 function recordNullability(
   name: string,
   zodType: string,
-  schema: any,
   options: SchemaOptions
 ) {
   if (isNullableOutput(zodType, options)) options.nullableSchemas?.add(name)
-  if (acceptsNullOutput(zodType, options) || typeAdmitsNull(schema)) {
+  if (acceptsNullOutput(zodType, options)) {
     options.nullAcceptingSchemas?.add(name)
   }
 }
@@ -1292,24 +1291,17 @@ function applyDefaultModifier(
 ): string {
   if (!schema || schema.default === undefined) return zodType
 
-  if (schema.default === null && !nullable && !typeAdmitsNull(schema)) {
-    return zodType
+  if (schema.default === null) {
+    const acceptsNull =
+      nullable ||
+      schema.type === "null" ||
+      (Array.isArray(schema.type) && schema.type.includes("null"))
+    if (!acceptsNull) {
+      return zodType
+    }
   }
 
   return `${zodType}.default(${JSON.stringify(schema.default)})`
-}
-
-/**
- * Whether a 3.1 `type` admits null in the generated validator. Enums and
- * object properties are generated from their own keywords, without null.
- */
-function typeAdmitsNull(schema: any): boolean {
-  const types = Array.isArray(schema.type) ? schema.type : [schema.type]
-  return (
-    types.includes("null") &&
-    !Array.isArray(schema.enum) &&
-    schema.properties === undefined
-  )
 }
 
 /**
