@@ -120,7 +120,9 @@ function acceptsNullOutput(zodType: string, options: SchemaOptions): boolean {
   if (
     isNullableOutput(zodType, options) ||
     zodType === "z.null()" ||
-    zodType === "z.literal(null)"
+    zodType === "z.literal(null)" ||
+    zodType === "z.unknown()" ||
+    zodType === "z.any()"
   ) {
     return true
   }
@@ -1279,15 +1281,7 @@ function applyDefaultModifier(
 ): string {
   if (!schema || schema.default === undefined) return zodType
 
-  if (schema.default === null) {
-    const acceptsNull =
-      nullable ||
-      schema.type === "null" ||
-      (Array.isArray(schema.type) && schema.type.includes("null"))
-    if (!acceptsNull) {
-      return zodType
-    }
-  }
+  if (schema.default === null && !nullable) return zodType
 
   return `${zodType}.default(${JSON.stringify(schema.default)})`
 }

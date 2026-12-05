@@ -430,10 +430,17 @@ describe("inline specs", () => {
   })
 
   for (const [optionalType, expected] of [
-    ["optional", { name: null, choice: null, status: null }],
+    ["optional", { name: null, choice: null, status: null, payload: null }],
     [
       "nullish",
-      { name: null, tags: null, choice: null, status: null, meta: null },
+      {
+        name: null,
+        tags: null,
+        choice: null,
+        status: null,
+        meta: null,
+        payload: null,
+      },
     ],
   ] as const) {
     test(`null defaults apply only where the field accepts null (${optionalType})`, async () => {
@@ -461,6 +468,7 @@ describe("inline specs", () => {
                 default: null,
               },
               status: { enum: ["on", 1, null], default: null },
+              payload: { default: null },
               meta: {
                 type: "object",
                 properties: { note: { type: "string", nullable: true } },
@@ -480,6 +488,33 @@ describe("inline specs", () => {
       expect(Profile?.parse({})).toEqual(expected)
     })
   }
+
+  test("3.1 null defaults follow the emitted validator", async () => {
+    const file = generateInline(
+      "null-defaults-3-1",
+      {
+        Box: {
+          type: "object",
+          properties: {
+            union: { type: ["string", "null"], default: null },
+            closed: { type: ["string", "null"], enum: ["on"], default: null },
+            object: {
+              type: ["object", "null"],
+              properties: { id: { type: "integer" } },
+              default: null,
+            },
+          },
+        },
+      },
+      "3.1.0"
+    )
+    expect(typeErrors(file)).toEqual([])
+    const { Box } = (await load(file)) as unknown as Record<
+      string,
+      { parse: (value: unknown) => unknown }
+    >
+    expect(Box?.parse({})).toEqual({ union: null })
+  })
 
   test("renamed discriminated options keep the discriminator required", async () => {
     const option = (value: string) => ({
