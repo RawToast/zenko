@@ -59,11 +59,18 @@ export function generateZodSchema(
     ? schema.enum
     : undefined
   const knownValues = enumValues?.filter((value) => value !== null)
-  if (knownValues?.length && isOpenEnum(name, options.openEnums)) {
+  // An enum whose only member is null stays closed; an empty one accepts
+  // every string as unknown, like 0.2.1.
+  if (
+    enumValues &&
+    knownValues &&
+    (knownValues.length > 0 || enumValues.length === 0) &&
+    isOpenEnum(name, options.openEnums)
+  ) {
     const p = escapeTemplateText(options.openEnumPrefix)
     // 0.2.1 matched every member by its string form; numbers and booleans
     // now also match as themselves.
-    const known = [...new Set(enumValues?.map(legacyEnumString))]
+    const known = [...new Set(enumValues.map(legacyEnumString))]
       .map((value) => JSON.stringify(value))
       .join(", ")
     const members = knownValues
@@ -75,11 +82,16 @@ export function generateZodSchema(
     // One flat union: chained .or() nests a type per member, which a long
     // numeric enum turns into TS2589.
     const openEnum =
-      members.length > 0
-        ? `z.union([\n  z.enum(${name}Known),\n${members.map((member) => `  ${member},\n`).join("")}  ${unknownString},\n])`
-        : `z.enum(${name}Known).or(\n  ${unknownString}\n)`
-    const acceptsNull = isNullableSchema(schema) || enumValues?.includes(null)
-    return `const ${name}Known = [${known}] as const;\nexport const ${name} = ${acceptsNull ? `${openEnum}.nullable()` : openEnum};`
+      enumValues.length === 0
+        ? unknownString
+        : members.length > 0
+          ? `z.union([\n  z.enum(${name}Known),\n${members.map((member) => `  ${member},\n`).join("")}  ${unknownString},\n])`
+          : `z.enum(${name}Known).or(\n  ${unknownString}\n)`
+    const acceptsNull = isNullableSchema(schema) || enumValues.includes(null)
+    const declaration = `export const ${name} = ${acceptsNull ? `${openEnum}.nullable()` : openEnum};`
+    return enumValues.length === 0
+      ? declaration
+      : `const ${name}Known = [${known}] as const;\n${declaration}`
   }
 
   return `export const ${name} = ${applyNullable(
@@ -158,8 +170,9 @@ function enumMembers(values: unknown[]): unknown[] {
  * enums with numbers, booleans or null become a union of literals.
  */
 function buildEnum(values: unknown[]): string {
-  const literals = enumMembers(values).map((value) => JSON.stringify(value))
-  if (isStringEnum(enumMembers(values))) {
+  const members = enumMembers(values)
+  const literals = members.map((value) => JSON.stringify(value))
+  if (isStringEnum(members)) {
     return `z.enum([${literals.join(", ")}])`
   }
   if (literals.length === 1) return `z.literal(${literals[0]})`
@@ -776,8 +789,16 @@ function buildZodType(
   }
 
   if (Array.isArray(schema.enum)) {
-    const members = enumMembers(schema.enum)
-    if (members.length === 1) return `z.literal(${JSON.stringify(members[0])})`
+    if (schema.enum.length === 1) {
+      // Zod 4 reads an array of primitives as one literal per item.
+      const [member] = schema.enum
+      const literal =
+        isPrimitiveConstValue(member) ||
+        (Array.isArray(member) && member.every(isPrimitiveConstValue))
+          ? member
+          : legacyEnumString(member)
+      return `z.literal(${JSON.stringify(literal)})`
+    }
     return buildEnum(schema.enum)
   }
 

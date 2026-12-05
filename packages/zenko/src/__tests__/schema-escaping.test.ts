@@ -365,6 +365,50 @@ describe("inline specs", () => {
     expect(parses(Settings, { policy: { seconds: 45 } })).toBe(false)
   })
 
+  test("inline enums keep their 0.2.1 shape", async () => {
+    const file = generateInline("inline-enums", {
+      Wrapper: {
+        type: "object",
+        properties: {
+          mode: { enum: [{ seconds: 30 }, { seconds: 60 }] },
+          level: { enum: [1] },
+          scope: { enum: [["read", "write"]] },
+          limit: { enum: [{ max: 2 }] },
+        },
+        required: ["mode"],
+      },
+    })
+    fs.appendFileSync(
+      file,
+      "export const modes: readonly string[] = Wrapper.shape.mode.options;\n"
+    )
+    expect(typeErrors(file)).toEqual([])
+    const { Wrapper } = await load(file)
+    expect(parses(Wrapper, { mode: "[object Object]", level: 1 })).toBe(true)
+    expect(parses(Wrapper, { level: "1" })).toBe(false)
+    expect(parses(Wrapper, { mode: "[object Object]", scope: "write" })).toBe(
+      true
+    )
+    expect(
+      parses(Wrapper, { mode: "[object Object]", limit: "[object Object]" })
+    ).toBe(true)
+  })
+
+  test("an empty open enum accepts every string as unknown", async () => {
+    const file = generateInline(
+      "empty-open",
+      { Upcoming: { type: "string", enum: [] } },
+      "3.0.3",
+      { openEnums: true }
+    )
+    expect(typeErrors(file)).toEqual([])
+    const { Upcoming } = (await load(file)) as unknown as Record<
+      string,
+      { parse: (value: unknown) => unknown }
+    >
+    expect(Upcoming?.parse("draft")).toBe("Unknown:draft")
+  })
+
   test("open enum prefixes are emitted literally", async () => {
     const unknownPrefix = "\u0000stripNullable`${x}\\"
     const file = generateInline(
