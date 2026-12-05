@@ -1,5 +1,6 @@
 import { extractRefName } from "../utils/topological-sort"
 import { formatPropertyName } from "../utils/property-name"
+import { legacyEnumString } from "../utils/schema-utils"
 
 export type SchemaOptions = {
   strictDates: boolean
@@ -62,7 +63,7 @@ export function generateZodSchema(
     const p = escapeTemplateText(options.openEnumPrefix)
     // 0.2.1 matched every member by its string form; numbers and booleans
     // now also match as themselves.
-    const known = [...new Set(knownValues.map(legacyEnumString))]
+    const known = [...new Set(enumValues?.map(legacyEnumString))]
       .map((value) => JSON.stringify(value))
       .join(", ")
     const literals = knownValues
@@ -136,15 +137,6 @@ function isStringEnum(values: unknown): values is string[] {
   return (
     Array.isArray(values) && values.every((value) => typeof value === "string")
   )
-}
-
-/** The string 0.2.1 produced by interpolating an enum member. */
-function legacyEnumString(value: unknown): string {
-  if (typeof value === "string") return value
-  if (value === null || value === undefined) return ""
-  if (Array.isArray(value)) return value.map(legacyEnumString).join(",")
-  if (typeof value === "object") return "[object Object]"
-  return JSON.stringify(value)
 }
 
 /**

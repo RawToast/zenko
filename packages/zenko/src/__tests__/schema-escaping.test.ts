@@ -117,6 +117,9 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
     expect(parses(State, "ready")).toBe(true)
     expect(parses(State, "future")).toBe(true)
     expect(parses(State, null)).toBe(true)
+    expect(
+      (State as unknown as { parse: (v: unknown) => unknown }).parse("null")
+    ).toBe("null")
   })
 
   test("numeric and boolean enums validate the original values", async () => {
@@ -226,6 +229,9 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
     expect(parses(generated["listItems"]?.response, [{ id: 1 }])).toBe(true)
     expect(parses(generated["getCount"]?.response, "1")).toBe(true)
     expect(parses(generated["getCount"]?.response, "3")).toBe(false)
+    expect(parses(generated["getPermissions"]?.response, "read,write")).toBe(
+      true
+    )
   })
 
   test("schema names become unique valid identifiers", async () => {

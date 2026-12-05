@@ -50,6 +50,19 @@ function isTextContentType(contentType: string): boolean {
   return false
 }
 
+/** The string 0.2.1 produced by interpolating an enum member. */
+export function legacyEnumString(value: unknown): string {
+  if (typeof value === "string") return value
+  if (value === null) return "null"
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => (item === null ? "" : legacyEnumString(item)))
+      .join(",")
+  }
+  if (typeof value === "object") return "[object Object]"
+  return JSON.stringify(value)
+}
+
 export function normalizeResponseSchema(contentType: string, schema?: any) {
   if (!schema) return schema
   if (!isTextContentType(contentType)) return schema
@@ -57,9 +70,7 @@ export function normalizeResponseSchema(contentType: string, schema?: any) {
   const nullable = schema.nullable === true ? { nullable: true } : {}
   if (schema.enum) {
     const enumValues = schema.enum.map((value: unknown) =>
-      value === null || typeof value === "string"
-        ? value
-        : JSON.stringify(value)
+      value === null ? value : legacyEnumString(value)
     )
     return { type: "string", enum: enumValues, ...nullable }
   }

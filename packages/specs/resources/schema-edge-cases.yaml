@@ -56,6 +56,22 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/string"
+  /permissions:
+    get:
+      operationId: getPermissions
+      responses:
+        "200":
+          description: ok
+          content:
+            text/plain:
+              schema:
+                type: array
+                items:
+                  type: string
+                enum:
+                  - - read
+                  - - read
+                    - write
 components:
   schemas:
     Item:
