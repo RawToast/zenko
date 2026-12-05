@@ -11,6 +11,8 @@ export type SchemaOptions = {
   openEnumPrefix: string
   /** Named schemas already emitted with an outer `.nullable()`. */
   nullableSchemas?: Set<string>
+  /** Named schemas whose validator accepts null. */
+  nullAcceptingSchemas?: Set<string>
 }
 
 /**
@@ -90,7 +92,7 @@ export function generateZodSchema(
         : `z.enum(${name}Known).or(\n  ${unknownString}\n)`
     const acceptsNull = isNullableSchema(schema) || enumValues.includes(null)
     const zodType = acceptsNull ? `${openEnum}.nullable()` : openEnum
-    recordNullable(name, zodType, options)
+    recordNullability(name, zodType, schema, options)
     return `const ${name}Known = [${known}] as const;\nexport const ${name} = ${zodType};`
   }
 
@@ -99,12 +101,20 @@ export function generateZodSchema(
     schema,
     options
   )
-  recordNullable(name, zodType, options)
+  recordNullability(name, zodType, schema, options)
   return `export const ${name} = ${zodType};`
 }
 
-function recordNullable(name: string, zodType: string, options: SchemaOptions) {
+function recordNullability(
+  name: string,
+  zodType: string,
+  schema: any,
+  options: SchemaOptions
+) {
   if (isNullableOutput(zodType, options)) options.nullableSchemas?.add(name)
+  if (acceptsNullOutput(zodType, options) || typeAdmitsNull(schema)) {
+    options.nullAcceptingSchemas?.add(name)
+  }
 }
 
 /** Whether generated code is a ZodNullable at its outer layer. */
@@ -119,6 +129,7 @@ function isNullableOutput(zodType: string, options: SchemaOptions): boolean {
 function acceptsNullOutput(zodType: string, options: SchemaOptions): boolean {
   if (
     isNullableOutput(zodType, options) ||
+    options.nullAcceptingSchemas?.has(zodType) === true ||
     zodType === "z.null()" ||
     zodType === "z.literal(null)" ||
     zodType === "z.unknown()" ||

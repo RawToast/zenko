@@ -194,6 +194,7 @@ export function generateWithMetadata(
     openEnums: enumConfig.open,
     openEnumPrefix: enumConfig.prefix,
     nullableSchemas: new Set(),
+    nullAcceptingSchemas: new Set(),
   }
 
   spec = normalizeSpecForSchemaVersion(spec, schemaVersion)

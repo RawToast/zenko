@@ -493,9 +493,29 @@ describe("inline specs", () => {
     const file = generateInline(
       "null-defaults-3-1",
       {
+        NullValue: { type: "null" },
+        NullLiteral: { const: null },
+        Maybe: { anyOf: [{ type: "string" }, { type: "null" }] },
         Box: {
           type: "object",
           properties: {
+            typed: {
+              allOf: [{ $ref: "#/components/schemas/NullValue" }],
+              default: null,
+            },
+            literal: {
+              allOf: [{ $ref: "#/components/schemas/NullLiteral" }],
+              default: null,
+            },
+            maybe: {
+              allOf: [{ $ref: "#/components/schemas/Maybe" }],
+              default: null,
+            },
+            nonEmpty: {
+              type: ["string", "null"],
+              not: { type: "string", maxLength: 0 },
+              default: null,
+            },
             union: { type: ["string", "null"], default: null },
             refined: {
               type: ["string", "null"],
@@ -526,12 +546,17 @@ describe("inline specs", () => {
       string,
       { parse: (value: unknown) => unknown }
     >
-    expect(Box?.parse({})).toEqual({ union: null, refined: null, both: null })
-    expect(Box?.parse({ refined: null, both: null })).toEqual({
+    const defaults = {
+      typed: null,
+      literal: null,
+      maybe: null,
+      nonEmpty: null,
       union: null,
       refined: null,
       both: null,
-    })
+    }
+    expect(Box?.parse({})).toEqual(defaults)
+    expect(Box?.parse(defaults)).toEqual(defaults)
   })
 
   test("renamed discriminated options keep the discriminator required", async () => {
