@@ -497,6 +497,19 @@ describe("inline specs", () => {
           type: "object",
           properties: {
             union: { type: ["string", "null"], default: null },
+            refined: {
+              type: ["string", "null"],
+              not: { const: "" },
+              default: null,
+            },
+            both: {
+              type: ["string", "null"],
+              allOf: [
+                { type: ["string", "null"] },
+                { type: ["string", "null"], minLength: 1 },
+              ],
+              default: null,
+            },
             closed: { type: ["string", "null"], enum: ["on"], default: null },
             object: {
               type: ["object", "null"],
@@ -513,7 +526,12 @@ describe("inline specs", () => {
       string,
       { parse: (value: unknown) => unknown }
     >
-    expect(Box?.parse({})).toEqual({ union: null })
+    expect(Box?.parse({})).toEqual({ union: null, refined: null, both: null })
+    expect(Box?.parse({ refined: null, both: null })).toEqual({
+      union: null,
+      refined: null,
+      both: null,
+    })
   })
 
   test("renamed discriminated options keep the discriminator required", async () => {

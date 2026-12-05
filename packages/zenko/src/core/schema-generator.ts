@@ -1281,9 +1281,24 @@ function applyDefaultModifier(
 ): string {
   if (!schema || schema.default === undefined) return zodType
 
-  if (schema.default === null && !nullable) return zodType
+  if (schema.default === null && !nullable && !typeAdmitsNull(schema)) {
+    return zodType
+  }
 
   return `${zodType}.default(${JSON.stringify(schema.default)})`
+}
+
+/**
+ * Whether a 3.1 `type` admits null in the generated validator. Enums and
+ * object properties are generated from their own keywords, without null.
+ */
+function typeAdmitsNull(schema: any): boolean {
+  const types = Array.isArray(schema.type) ? schema.type : [schema.type]
+  return (
+    types.includes("null") &&
+    !Array.isArray(schema.enum) &&
+    schema.properties === undefined
+  )
 }
 
 /**
