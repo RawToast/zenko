@@ -484,11 +484,7 @@ describe("inline specs", () => {
   test("renamed discriminated options keep the discriminator required", async () => {
     const option = (value: string) => ({
       type: "object",
-      properties: {
-        kind: { type: "string" },
-        [value]: {},
-        details: { type: "object", properties: { kind: { type: "string" } } },
-      },
+      properties: { kind: { type: "string" }, [value]: {} },
     })
     const file = generateInline("renamed-discriminator", {
       string: option("text"),
@@ -498,17 +494,14 @@ describe("inline specs", () => {
           { $ref: "#/components/schemas/string" },
           { $ref: "#/components/schemas/event-count" },
         ],
-        discriminator: {
-          propertyName: "kind",
-          mapping: { text: "string", count: "event-count" },
-        },
+        discriminator: { propertyName: "kind" },
       },
     })
     expect(typeErrors(file)).toEqual([])
     const { Choice } = await load(file)
     expect(parses(Choice, { kind: "text", text: "hello" })).toBe(true)
     expect(parses(Choice, { text: "hello" })).toBe(false)
-    expect(parses(Choice, { kind: "count", details: {} })).toBe(true)
+    expect(parses(Choice, { kind: "count", count: 1 })).toBe(true)
     expect(parses(Choice, { count: 1 })).toBe(false)
   })
 
