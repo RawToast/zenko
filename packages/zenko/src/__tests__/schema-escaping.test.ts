@@ -435,6 +435,7 @@ describe("inline specs", () => {
         `optional-${optionalType}`,
         {
           Nickname: { type: "string", nullable: true },
+          DisplayName: { $ref: "#/components/schemas/Nickname" },
           Status: { type: "string", enum: ["ready", null] },
           Address: {
             type: "object",
@@ -453,6 +454,16 @@ describe("inline specs", () => {
               nickname: { $ref: "#/components/schemas/Nickname" },
               comment: { anyOf: [{ $ref: "#/components/schemas/Nickname" }] },
               note: { oneOf: [{ type: "string", nullable: true }] },
+              alias: { $ref: "#/components/schemas/DisplayName" },
+              composition: {
+                type: "string",
+                nullable: true,
+                anyOf: [{ $ref: "#/components/schemas/Nickname" }],
+              },
+              inlineComposition: {
+                nullable: true,
+                oneOf: [{ type: "string", nullable: true }],
+              },
               status: { $ref: "#/components/schemas/Status" },
               shipping: { $ref: "#/components/schemas/ShippingAddress" },
               plain: { type: "string" },
@@ -470,6 +481,9 @@ describe("inline specs", () => {
           `export const nick: string = Profile.shape.nickname${unwrap}.min(2).parse("Ada");\n` +
           `export const comment: string = Profile.shape.comment${unwrap}.min(2).parse("ok");\n` +
           `export const note: string = Profile.shape.note${unwrap}.min(2).parse("ok");\n` +
+          `export const alias: string = Profile.shape.alias${unwrap}.min(2).parse("ok");\n` +
+          `export const composition: string = Profile.shape.composition${unwrap}.min(2).parse("ok");\n` +
+          `export const inlineComposition: string = Profile.shape.inlineComposition${unwrap}.min(2).parse("ok");\n` +
           `export const known: readonly string[] = Profile.shape.status${unwrap}.options[0].options;\n` +
           `export const shipping: Profile["shipping"] = Profile.shape.shipping.parse(null);\n` +
           `export const plain: string | null | undefined = Profile.shape.plain.parse(null);\n`
@@ -480,6 +494,9 @@ describe("inline specs", () => {
       expect(generated["nick"]).toBe("Ada")
       expect(generated["comment"]).toBe("ok")
       expect(generated["note"]).toBe("ok")
+      expect(generated["alias"]).toBe("ok")
+      expect(generated["composition"]).toBe("ok")
+      expect(generated["inlineComposition"]).toBe("ok")
       expect(generated["known"]).toEqual(["ready", "null"])
       expect(generated["shipping"]).toBe(null)
     })

@@ -96,14 +96,15 @@ export function generateZodSchema(
 
   const zodType = applyNullable(
     buildNamedZodType(name, schema, options, nameMap, schemaRegistry),
-    schema
+    schema,
+    options
   )
   recordNullable(name, zodType, options)
   return `export const ${name} = ${zodType};`
 }
 
 function recordNullable(name: string, zodType: string, options: SchemaOptions) {
-  if (zodType.endsWith(".nullable()")) options.nullableSchemas?.add(name)
+  if (isNullableOutput(zodType, options)) options.nullableSchemas?.add(name)
 }
 
 /** Whether generated code is a ZodNullable at its outer layer. */
@@ -352,8 +353,14 @@ function buildAllOf(
   return allNullable && !ownNullable ? `${merged}.nullable()` : merged
 }
 
-function applyNullable(zodType: string, schema: any): string {
-  return isNullableSchema(schema) ? `${zodType}.nullable()` : zodType
+function applyNullable(
+  zodType: string,
+  schema: any,
+  options: SchemaOptions
+): string {
+  return isNullableSchema(schema) && !isNullableOutput(zodType, options)
+    ? `${zodType}.nullable()`
+    : zodType
 }
 
 function buildZodUnion(
@@ -764,7 +771,8 @@ export function getZodTypeFromSchema(
       currentSchemaName,
       ownName
     ),
-    schema
+    schema,
+    options
   )
 }
 
