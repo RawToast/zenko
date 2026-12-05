@@ -95,11 +95,10 @@ export function formatPropertyName(name: string): string {
 }
 
 /**
- * Reserved names that JavaScript still accepts as an export. 0.2.1 emitted
- * them unchanged, which ran but failed type-checking, so generated code
- * re-exports the renamed schema under the original name.
+ * Names TypeScript accepts for a `const` but not for a `type` alias. These
+ * schemas keep their name, as on 0.2.1, and get no type alias export.
  */
-export const runtimeExportableSchemaNames: ReadonlySet<string> = new Set([
+export const constOnlySchemaNames: ReadonlySet<string> = new Set([
   "any",
   "as",
   "bigint",
@@ -113,15 +112,11 @@ export const runtimeExportableSchemaNames: ReadonlySet<string> = new Set([
   "unknown",
 ])
 
-// Names TypeScript rejects as both a `const` and a `type` name in a module,
-// plus `z`, which would shadow the zod import.
+// Names TypeScript rejects as a `const` in a module, plus `z`, which would
+// shadow the zod import.
 const reservedSchemaNames = new Set([
-  "any",
   "arguments",
-  "as",
   "await",
-  "bigint",
-  "boolean",
   "break",
   "case",
   "catch",
@@ -148,28 +143,21 @@ const reservedSchemaNames = new Set([
   "instanceof",
   "interface",
   "let",
-  "never",
   "new",
   "null",
-  "number",
-  "object",
   "package",
   "private",
   "protected",
   "public",
   "return",
   "static",
-  "string",
   "super",
   "switch",
-  "symbol",
   "this",
   "throw",
   "true",
   "try",
   "typeof",
-  "undefined",
-  "unknown",
   "var",
   "void",
   "while",

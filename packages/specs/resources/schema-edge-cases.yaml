@@ -46,6 +46,16 @@ paths:
       responses:
         "204":
           description: ok
+  /string-value:
+    get:
+      operationId: getStringValue
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/string"
 components:
   schemas:
     Item:

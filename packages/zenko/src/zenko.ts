@@ -1,7 +1,7 @@
 import { topologicalSort } from "./utils/topological-sort"
 import {
   buildSchemaNameMap,
-  runtimeExportableSchemaNames,
+  constOnlySchemaNames,
   formatPropertyName,
   isValidJSIdentifier,
 } from "./utils/property-name"
@@ -178,14 +178,12 @@ export function generateWithMetadata(
         )
       )
       output.push("")
-      // Export inferred type
-      output.push(
-        `export type ${sanitizedName} = z.infer<typeof ${sanitizedName}>;`
-      )
-      if (runtimeExportableSchemaNames.has(name)) {
-        output.push(`export { ${sanitizedName} as ${name} };`)
+      if (!constOnlySchemaNames.has(sanitizedName)) {
+        output.push(
+          `export type ${sanitizedName} = z.infer<typeof ${sanitizedName}>;`
+        )
+        output.push("")
       }
-      output.push("")
     }
   }
 
@@ -427,7 +425,7 @@ export function generateWithMetadata(
   generateResponseTypes(output, operations, spec, nameMap, schemaOptions)
 
   // Generate operation types first (needed for type annotations)
-  generateOperationTypes(output, operations, typesConfig)
+  generateOperationTypes(output, operations, typesConfig, generatedTypes)
 
   // Generate operation objects
   output.push("// Operation Objects")
@@ -650,11 +648,13 @@ function appendHelperTypesImport(
  * @param buffer - Mutable array of output lines to append the generated type declarations to
  * @param operations - Array of operations to generate operation-type exports for
  * @param config - Normalized types configuration; generation is skipped when `config.emit` is false
+ * @param schemaBindings - Names of the generated component schemas
  */
 function generateOperationTypes(
   buffer: string[],
   operations: Operation[],
-  config: NormalizedTypesConfig
+  config: NormalizedTypesConfig,
+  schemaBindings: ReadonlySet<string>
 ) {
   if (!config.emit) return
 
@@ -667,9 +667,9 @@ function generateOperationTypes(
         ? `typeof headers.${camelCaseOperationId}`
         : `(typeof headers)[${formatPropertyName(camelCaseOperationId)}]`
       : "undefined"
-    const requestType = wrapTypeReference(op.requestType)
-    const responseType = wrapTypeReference(op.responseType)
-    const errorsType = buildOperationErrorsType(op.errors)
+    const requestType = wrapTypeReference(op.requestType, schemaBindings)
+    const responseType = wrapTypeReference(op.responseType, schemaBindings)
+    const errorsType = buildOperationErrorsType(op.errors, schemaBindings)
 
     // Build security type - use inline literal to avoid self-referential typeof
     const securityType = (() => {
@@ -705,17 +705,23 @@ function generateOperationTypes(
   }
 }
 
-function buildOperationErrorsType(errors?: OperationErrorGroup): string {
+function buildOperationErrorsType(
+  errors: OperationErrorGroup | undefined,
+  schemaBindings: ReadonlySet<string>
+): string {
   if (!errors || !hasAnyErrors(errors)) {
     return "OperationErrors"
   }
 
-  const errorBucket = buildErrorBucket(errors)
+  const errorBucket = buildErrorBucket(errors, schemaBindings)
 
   return `OperationErrors<${errorBucket}>`
 }
 
-function buildErrorBucket(bucket?: OperationErrorMap): string {
+function buildErrorBucket(
+  bucket: OperationErrorMap | undefined,
+  schemaBindings: ReadonlySet<string>
+): string {
   if (!bucket || Object.keys(bucket).length === 0) {
     return "unknown"
   }
@@ -723,7 +729,7 @@ function buildErrorBucket(bucket?: OperationErrorMap): string {
   const entries = Object.entries(bucket)
   const accessibleEntries = entries.map(([name, type]) => {
     const propertyKey = formatPropertyName(name)
-    const valueType = wrapErrorValueType(type)
+    const valueType = wrapErrorValueType(type, schemaBindings)
     return `${propertyKey}: ${valueType}`
   })
 
@@ -745,21 +751,31 @@ const TYPE_KEYWORDS = new Set([
 ])
 const IDENTIFIER_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 
-function wrapTypeReference(typeName?: string): string {
+/**
+ * Whether a type-position name is a TypeScript keyword rather than the
+ * binding of a generated schema that shares its name, such as `string`.
+ */
+function isTypeKeyword(name: string, schemaBindings: ReadonlySet<string>) {
+  return TYPE_KEYWORDS.has(name) && !schemaBindings.has(name)
+}
+
+function wrapTypeReference(
+  typeName: string | undefined,
+  schemaBindings: ReadonlySet<string>
+): string {
   if (!typeName) return "undefined"
   const normalized = typeName.trim()
-  if (normalized === "undefined") return "undefined"
-  if (TYPE_KEYWORDS.has(normalized)) return normalized
+  if (isTypeKeyword(normalized, schemaBindings)) return normalized
   if (normalized.startsWith("typeof ")) return normalized
 
   const nullableMatch = normalized.match(/^(.+)\.nullable\(\)$/)
   if (nullableMatch) {
-    return `z.ZodNullable<${wrapTypeReference(nullableMatch[1])}>`
+    return `z.ZodNullable<${wrapTypeReference(nullableMatch[1], schemaBindings)}>`
   }
 
   const arrayMatch = normalized.match(/^z\.array\((.+)\)$/)
   if (arrayMatch) {
-    return `z.ZodArray<${wrapTypeReference(arrayMatch[1])}>`
+    return `z.ZodArray<${wrapTypeReference(arrayMatch[1], schemaBindings)}>`
   }
 
   if (IDENTIFIER_PATTERN.test(normalized)) {
@@ -769,20 +785,23 @@ function wrapTypeReference(typeName?: string): string {
   return normalized
 }
 
-function wrapErrorValueType(typeName?: string): string {
+function wrapErrorValueType(
+  typeName: string | undefined,
+  schemaBindings: ReadonlySet<string>
+): string {
   if (!typeName) return "unknown"
   const normalized = typeName.trim()
-  if (TYPE_KEYWORDS.has(normalized)) return normalized
+  if (isTypeKeyword(normalized, schemaBindings)) return normalized
   if (normalized.startsWith("typeof ")) return normalized
 
   const nullableMatch = normalized.match(/^(.+)\.nullable\(\)$/)
   if (nullableMatch) {
-    return `z.ZodNullable<${wrapErrorValueType(nullableMatch[1])}>`
+    return `z.ZodNullable<${wrapErrorValueType(nullableMatch[1], schemaBindings)}>`
   }
 
   const arrayMatch = normalized.match(/^z\.array\((.+)\)$/)
   if (arrayMatch) {
-    return `z.ZodArray<${wrapErrorValueType(arrayMatch[1])}>`
+    return `z.ZodArray<${wrapErrorValueType(arrayMatch[1], schemaBindings)}>`
   }
 
   if (IDENTIFIER_PATTERN.test(normalized)) {

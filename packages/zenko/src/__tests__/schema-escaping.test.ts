@@ -232,7 +232,6 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
     const generated = await load(file)
     expect(parses(generated["__default"], { x: "a" })).toBe(true)
     expect(parses(generated["_default"], 7)).toBe(true)
-    expect(parses(generated["_string"], "a")).toBe(true)
     expect(parses(generated["string"], "a")).toBe(true)
     expect(parses(generated["report_1Day"], "a")).toBe(true)
     expect(parses(generated["async"], "a")).toBe(true)
@@ -401,6 +400,58 @@ describe("nullable resolution", () => {
     fs.writeFileSync(file, generate(inlineSpec))
     const { P } = await load(file)
     expect(parses(P, { n: 1 })).toBe(true)
+  })
+})
+
+describe("names TypeScript accepts only as values", () => {
+  const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+  const namedSpec = (schemas: Record<string, unknown>) =>
+    ({
+      openapi: "3.0.3",
+      info: { title: "names", version: "1.0.0" },
+      paths: {
+        "/value": {
+          get: {
+            operationId: "_as",
+            responses: {
+              "200": {
+                description: "ok",
+                content: { "application/json": { schema: ref("as") } },
+              },
+            },
+          },
+        },
+      },
+      components: { schemas },
+    }) as unknown as OpenAPISpec
+
+  test("keep their 0.2.1 export and named options", async () => {
+    const file = path.join(tempDir, "value-names.ts")
+    const code = generate(
+      namedSpec({
+        as: { type: "string", enum: ["ready"] },
+        _asKnown: { type: "integer" },
+      }),
+      { openEnums: ["as"], types: { helpers: "inline" } }
+    )
+    fs.writeFileSync(file, code)
+    expect(typeErrors(file)).toEqual([])
+    const generated = (await load(file)) as unknown as Record<
+      string,
+      Parser & { parse: (value: unknown) => unknown; path: () => string }
+    >
+    expect(generated["as"]?.parse("future")).toBe("Unknown:future")
+    expect(parses(generated["_asKnown"], 1)).toBe(true)
+    expect(generated["_as"]?.path()).toBe("/value")
+  })
+
+  test("keep the name 0.2.1 derived from the component key", async () => {
+    const file = generateInline("value-name-suffix", {
+      "as-": { type: "string" },
+    })
+    expect(typeErrors(file)).toEqual([])
+    const generated = await load(file)
+    expect(parses(generated["as"], "ok")).toBe(true)
   })
 })
 
