@@ -61,14 +61,16 @@ export function generateZodSchema(
   const knownValues = enumValues?.filter((value) => value !== null)
   if (knownValues?.length && isOpenEnum(name, options.openEnums)) {
     const p = escapeTemplateText(options.openEnumPrefix)
-    // 0.2.1 matched every member by its string form; other members now also
-    // match as themselves.
+    // 0.2.1 matched every member by its string form; numbers and booleans
+    // now also match as themselves.
     const known = [...new Set(enumValues?.map(legacyEnumString))]
       .map((value) => JSON.stringify(value))
       .join(", ")
     const members = knownValues
-      .filter((value) => typeof value !== "string")
-      .map(buildEnumMember)
+      .filter(
+        (value) => isPrimitiveConstValue(value) && typeof value !== "string"
+      )
+      .map((value) => `z.literal(${JSON.stringify(value)})`)
     const unknownString = `z.string().transform((v): \`${p}\${string}\` => \`${p}\${v}\`)`
     // One flat union: chained .or() nests a type per member, which a long
     // numeric enum turns into TS2589.
@@ -138,30 +140,30 @@ function isStringEnum(values: unknown): values is string[] {
 }
 
 /**
- * Builds a Zod type for an OpenAPI `enum`. String enums become `z.enum`;
- * other enums become a union that matches each member exactly.
+ * The values an enum matches. Numbers, booleans and null match as
+ * themselves; objects and arrays keep the string 0.2.1 matched them by.
  */
-function buildEnum(values: unknown[]): string {
-  if (isStringEnum(values)) {
-    return `z.enum([${values.map((value) => JSON.stringify(value)).join(", ")}])`
-  }
-  const members = values.map(buildEnumMember)
-  if (members.length === 1) return members[0] ?? "z.never()"
-  return `z.union([${members.join(", ")}])`
+function enumMembers(values: unknown[]): unknown[] {
+  return [
+    ...new Set(
+      values.map((value) =>
+        isPrimitiveConstValue(value) ? value : legacyEnumString(value)
+      )
+    ),
+  ]
 }
 
-/** Matches one enum member exactly, including objects and arrays. */
-function buildEnumMember(value: unknown): string {
-  if (Array.isArray(value)) {
-    return `z.tuple([${value.map(buildEnumMember).join(", ")}])`
+/**
+ * Builds a Zod type for an OpenAPI `enum`. String enums become `z.enum`;
+ * enums with numbers, booleans or null become a union of literals.
+ */
+function buildEnum(values: unknown[]): string {
+  const literals = enumMembers(values).map((value) => JSON.stringify(value))
+  if (isStringEnum(enumMembers(values))) {
+    return `z.enum([${literals.join(", ")}])`
   }
-  if (value !== null && typeof value === "object") {
-    const shape = Object.entries(value).map(
-      ([key, item]) => `${JSON.stringify(key)}: ${buildEnumMember(item)}`
-    )
-    return `z.object({${shape.length > 0 ? ` ${shape.join(", ")} ` : ""}}).strict()`
-  }
-  return `z.literal(${JSON.stringify(value)})`
+  if (literals.length === 1) return `z.literal(${literals[0]})`
+  return `z.union([${literals.map((literal) => `z.literal(${literal})`).join(", ")}])`
 }
 
 /** Escapes text for use inside a template literal or template type. */
@@ -774,7 +776,8 @@ function buildZodType(
   }
 
   if (Array.isArray(schema.enum)) {
-    if (schema.enum.length === 1) return buildEnumMember(schema.enum[0])
+    const members = enumMembers(schema.enum)
+    if (members.length === 1) return `z.literal(${JSON.stringify(members[0])})`
     return buildEnum(schema.enum)
   }
 

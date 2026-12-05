@@ -323,8 +323,6 @@ describe("inline specs", () => {
     expect(Status?.parse("future")).toBe("Unknown:future")
     expect(Shape?.parse("inherit")).toBe("inherit")
     expect(Shape?.parse("read")).toBe("Unknown:read")
-    expect(Shape?.parse({ enabled: false })).toEqual({ enabled: false })
-    expect(Shape?.parse(["read", "write"])).toEqual(["read", "write"])
     expect(Retry?.parse("false")).toBe("false")
     expect(Status?.parse("1")).toBe("1")
     expect(Count?.parse(2)).toBe(2)
@@ -334,7 +332,7 @@ describe("inline specs", () => {
     expect(HttpStatus?.parse("999")).toBe("Unknown:999")
   })
 
-  test("closed enums match structured members exactly", async () => {
+  test("structured enum members keep their 0.2.1 strings", async () => {
     const policy = {
       type: ["string", "object"],
       properties: { seconds: { type: "integer" } },
@@ -344,27 +342,27 @@ describe("inline specs", () => {
       "mixed-closed",
       {
         CachePolicy: policy,
-        Settings: {
-          type: "object",
-          properties: {
-            policy,
-            mode: { enum: [{ scope: ["a", null] }] },
-          },
-        },
+        Access: { enum: ["inherit", ["read"], ["read", "write"]] },
+        Limit: { enum: [1, { max: 2 }] },
+        Settings: { type: "object", properties: { policy } },
       },
       "3.1.0"
     )
+    fs.appendFileSync(
+      file,
+      'export const access: string = Access.parse("read,write");\n'
+    )
     expect(typeErrors(file)).toEqual([])
-    const { CachePolicy, Settings } = await load(file)
+    const { CachePolicy, Access, Limit, Settings } = await load(file)
     expect(parses(CachePolicy, "inherit")).toBe(true)
-    expect(parses(CachePolicy, { seconds: 30 })).toBe(true)
-    expect(parses(CachePolicy, { seconds: 45 })).toBe(false)
-    expect(parses(CachePolicy, { seconds: 30, extra: 1 })).toBe(false)
     expect(parses(CachePolicy, "other")).toBe(false)
+    expect(parses(CachePolicy, { seconds: 45 })).toBe(false)
+    expect(parses(Access, "read,write")).toBe(true)
+    expect(parses(Access, "unlisted")).toBe(false)
+    expect(parses(Limit, 1)).toBe(true)
+    expect(parses(Limit, "1")).toBe(false)
     expect(parses(Settings, { policy: "inherit" })).toBe(true)
     expect(parses(Settings, { policy: { seconds: 45 } })).toBe(false)
-    expect(parses(Settings, { mode: { scope: ["a", null] } })).toBe(true)
-    expect(parses(Settings, { mode: { scope: ["a"] } })).toBe(false)
   })
 
   test("open enum prefixes are emitted literally", async () => {
