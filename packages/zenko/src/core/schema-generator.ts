@@ -9,6 +9,8 @@ export type SchemaOptions = {
   optionalType: "optional" | "nullable" | "nullish"
   openEnums: boolean | string[]
   openEnumPrefix: string
+  /** Named schemas already emitted with an outer `.nullable()`. */
+  nullableSchemas?: Set<string>
 }
 
 /**
@@ -87,13 +89,29 @@ export function generateZodSchema(
         ? `z.union([\n  z.enum(${name}Known),\n  ${unknownString},\n${members.map((member) => `  ${member},\n`).join("")}])`
         : `z.enum(${name}Known).or(\n  ${unknownString}\n)`
     const acceptsNull = isNullableSchema(schema) || enumValues.includes(null)
-    return `const ${name}Known = [${known}] as const;\nexport const ${name} = ${acceptsNull ? `${openEnum}.nullable()` : openEnum};`
+    const zodType = acceptsNull ? `${openEnum}.nullable()` : openEnum
+    recordNullable(name, zodType, options)
+    return `const ${name}Known = [${known}] as const;\nexport const ${name} = ${zodType};`
   }
 
-  return `export const ${name} = ${applyNullable(
+  const zodType = applyNullable(
     buildNamedZodType(name, schema, options, nameMap, schemaRegistry),
     schema
-  )};`
+  )
+  recordNullable(name, zodType, options)
+  return `export const ${name} = ${zodType};`
+}
+
+function recordNullable(name: string, zodType: string, options: SchemaOptions) {
+  if (zodType.endsWith(".nullable()")) options.nullableSchemas?.add(name)
+}
+
+/** Whether generated code is a ZodNullable at its outer layer. */
+function isNullableOutput(zodType: string, options: SchemaOptions): boolean {
+  return (
+    zodType.endsWith(".nullable()") ||
+    options.nullableSchemas?.has(zodType) === true
+  )
 }
 
 function buildNamedZodType(
@@ -989,14 +1007,10 @@ export function buildZodObject(
     // "nullish" optionalType. When optionalType is "nullable", the field must
     // be present (but may be null), so .default() would break those semantics
     // by accepting undefined input.
-    // A lazy reference is not a ZodNullable even when its target is.
-    const nullable =
-      !baseType.startsWith("z.lazy(") &&
-      generatesNullable(propSchema, schemaRegistry)
     const withOptional = applyOptionalModifier(
       baseType,
       options.optionalType,
-      nullable
+      isNullableOutput(baseType, options)
     )
     const withDefault =
       options.optionalType !== "nullable"

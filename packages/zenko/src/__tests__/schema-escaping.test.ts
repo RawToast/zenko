@@ -435,17 +435,32 @@ describe("inline specs", () => {
         `optional-${optionalType}`,
         {
           Nickname: { type: "string", nullable: true },
+          Status: { type: "string", enum: ["ready", null] },
+          Address: {
+            type: "object",
+            nullable: true,
+            properties: { city: { type: "string" } },
+          },
+          ShippingAddress: {
+            $ref: "#/components/schemas/Address",
+            type: "object",
+            properties: { city: { type: "string" } },
+          },
           Profile: {
             type: "object",
             properties: {
               mode: { type: "string", nullable: true, enum: ["read", "write"] },
               nickname: { $ref: "#/components/schemas/Nickname" },
+              comment: { anyOf: [{ $ref: "#/components/schemas/Nickname" }] },
+              note: { oneOf: [{ type: "string", nullable: true }] },
+              status: { $ref: "#/components/schemas/Status" },
+              shipping: { $ref: "#/components/schemas/ShippingAddress" },
               plain: { type: "string" },
             },
           },
         },
-        "3.0.3",
-        { types: { optionalType } }
+        "3.1.0",
+        { types: { optionalType }, openEnums: ["Status"] }
       )
       const unwrap =
         optionalType === "nullish" ? ".unwrap().unwrap()" : ".unwrap()"
@@ -453,12 +468,20 @@ describe("inline specs", () => {
         file,
         `\nexport const modes: readonly string[] = Profile.shape.mode${unwrap}.options;\n` +
           `export const nick: string = Profile.shape.nickname${unwrap}.min(2).parse("Ada");\n` +
+          `export const comment: string = Profile.shape.comment${unwrap}.min(2).parse("ok");\n` +
+          `export const note: string = Profile.shape.note${unwrap}.min(2).parse("ok");\n` +
+          `export const known: readonly string[] = Profile.shape.status${unwrap}.options[0].options;\n` +
+          `export const shipping: Profile["shipping"] = Profile.shape.shipping.parse(null);\n` +
           `export const plain: string | null | undefined = Profile.shape.plain.parse(null);\n`
       )
       expect(typeErrors(file)).toEqual([])
       const generated = (await load(file)) as unknown as Record<string, unknown>
       expect(generated["modes"]).toEqual(["read", "write"])
       expect(generated["nick"]).toBe("Ada")
+      expect(generated["comment"]).toBe("ok")
+      expect(generated["note"]).toBe("ok")
+      expect(generated["known"]).toEqual(["ready", "null"])
+      expect(generated["shipping"]).toBe(null)
     })
   }
 

@@ -123,6 +123,7 @@ export function generateWithMetadata(
     optionalType: typesConfig.optionalType,
     openEnums: enumConfig.open,
     openEnumPrefix: enumConfig.prefix,
+    nullableSchemas: new Set(),
   }
 
   output.push('import { z } from "zod";')
