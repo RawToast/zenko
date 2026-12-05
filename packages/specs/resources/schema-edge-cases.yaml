@@ -393,3 +393,16 @@ components:
               status:
                 enum:
                   - denied
+    Parameters:
+      type: object
+      nullable: true
+      properties:
+        p:
+          type: string
+    JobParameters:
+      allOf:
+        - $ref: "#/components/schemas/Parameters"
+        - type: object
+          properties:
+            job:
+              type: string

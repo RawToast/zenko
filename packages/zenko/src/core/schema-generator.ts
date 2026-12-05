@@ -238,7 +238,7 @@ export function stripNullableHelper(name: string, typeName: string): string {
     `function ${name}<T extends z.ZodType>(schema: T): ${typeName}<T> {`,
     "  let current: z.ZodType = schema;",
     "  while (current instanceof z.ZodNullable) {",
-    '    const checks = (current._zod.def.checks ?? []) as Parameters<z.ZodType["check"]>;',
+    "    const checks = (current._zod.def.checks ?? []) as never[];",
     "    current = current.unwrap() as z.ZodType;",
     "    if (checks.length > 0) current = current.check(...checks);",
     "  }",

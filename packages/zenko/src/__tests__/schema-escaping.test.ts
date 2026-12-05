@@ -248,6 +248,7 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
     expect(parses(generated["stripNullable"], "a")).toBe(true)
     expect(parses(generated["StripNullable"], 1)).toBe(true)
     expect(generated["_stripNullable"]).toHaveProperty("path")
+    expect(parses(generated["JobParameters"], { p: "a", job: "b" })).toBe(true)
   })
 })
 
