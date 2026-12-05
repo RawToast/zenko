@@ -57,7 +57,13 @@ export function generateZodSchema(
   const enumValues: unknown[] | undefined = Array.isArray(schema.enum)
     ? schema.enum
     : undefined
-  const knownValues = enumValues?.filter((value) => value !== null)
+  const nonNullValues = enumValues?.filter((value) => value !== null)
+  // Object and array members cannot be literals; like 0.2.1, an open enum
+  // matches them by their string form.
+  const hasObjectMembers = !isPrimitiveEnum(nonNullValues ?? [])
+  const knownValues = hasObjectMembers
+    ? nonNullValues?.map(legacyEnumString)
+    : nonNullValues
   if (
     knownValues?.some((value) => typeof value === "string") &&
     isOpenEnum(name, options.openEnums)
@@ -132,6 +138,15 @@ function isStringEnum(values: unknown): values is string[] {
   return (
     Array.isArray(values) && values.every((value) => typeof value === "string")
   )
+}
+
+/** The string 0.2.1 produced by interpolating an enum member. */
+function legacyEnumString(value: unknown): string {
+  if (typeof value === "string") return value
+  if (value === null || value === undefined) return ""
+  if (Array.isArray(value)) return value.map(legacyEnumString).join(",")
+  if (typeof value === "object") return "[object Object]"
+  return JSON.stringify(value)
 }
 
 /**
