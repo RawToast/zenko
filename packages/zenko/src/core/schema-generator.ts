@@ -159,73 +159,66 @@ function isMergeableAllOf(
 }
 
 /**
- * Resolves a boolean per component name within one query, so shared
- * references are visited once. A reference back into the component being
- * resolved reads as false, and a false that relied on such a cycle is not
- * reused elsewhere. Both callers only short-circuit on the result, so a
- * true never relies on a cycle.
+ * Whether the Zod type generated for a schema is ZodNullable at the top
+ * level. Mirrors what buildAllOf emits for allOf schemas. A component is
+ * resolved once per query. A component that refers back to itself reads as
+ * false, which is also its final answer: inside an allOf cycle no part
+ * carries its own `nullable`, and every part must be nullable.
  */
-function memoizeByRef(
-  compute: (
-    schema: any,
-    schemaRegistry: Record<string, unknown> | undefined,
-    resolve: (schema: any) => boolean
-  ) => boolean
-): (schema: any, schemaRegistry?: Record<string, unknown>) => boolean {
-  return (root, schemaRegistry) => {
-    const cache = new Map<string, boolean>()
-    const resolving = new Set<string>()
-    let reachedCycle = false
-    const resolve = (schema: any): boolean => {
-      if (!schema?.$ref) return compute(schema, schemaRegistry, resolve)
+function generatesNullable(
+  root: any,
+  schemaRegistry?: Record<string, unknown>
+): boolean {
+  const resolved = new Map<string, boolean>()
+  const generates = (schema: any): boolean => {
+    if (schema?.$ref) {
       const refName = extractRefName(schema.$ref)
-      const cached = cache.get(refName)
-      if (cached !== undefined) return cached
-      if (resolving.has(refName)) {
-        reachedCycle = true
-        return false
-      }
-      const outerReachedCycle = reachedCycle
-      reachedCycle = false
-      resolving.add(refName)
-      const result = resolve(schemaRegistry?.[refName])
-      resolving.delete(refName)
-      if (result || !reachedCycle) cache.set(refName, result)
-      reachedCycle ||= outerReachedCycle
+      const known = resolved.get(refName)
+      if (known !== undefined) return known
+      resolved.set(refName, false)
+      const result = generates(schemaRegistry?.[refName])
+      resolved.set(refName, result)
       return result
     }
-    return resolve(root)
+    if (isNullableSchema(schema)) return true
+    if (!Array.isArray(schema?.allOf)) return false
+    const parts = buildAllOfSchemas(schema)
+    if (parts.length === 1) return parts.every(generates)
+    return (
+      parts.length > 1 &&
+      isMergeableAllOf(parts, schemaRegistry) &&
+      parts.every(generates)
+    )
   }
+  return generates(root)
 }
-
-/**
- * Whether the Zod type generated for a schema is ZodNullable at the top
- * level. Mirrors what buildAllOf emits for allOf schemas.
- */
-const generatesNullable = memoizeByRef((schema, schemaRegistry, resolve) => {
-  if (isNullableSchema(schema)) return true
-  if (!Array.isArray(schema?.allOf)) return false
-  const parts = buildAllOfSchemas(schema)
-  if (parts.length === 1) return parts.every(resolve)
-  return (
-    parts.length > 1 &&
-    isMergeableAllOf(parts, schemaRegistry) &&
-    parts.every(resolve)
-  )
-})
 
 /**
  * Whether a nullable schema is reachable through $ref, allOf, anyOf or
  * oneOf. Over-approximates generatesNullable, which is safe for deciding
- * where to strip nullable layers.
+ * where to strip nullable layers. Each component is visited once.
  */
-const mayBeNullable = memoizeByRef(
-  (schema, _schemaRegistry, resolve) =>
-    isNullableSchema(schema) ||
-    ["allOf", "anyOf", "oneOf"].some(
-      (key) => Array.isArray(schema?.[key]) && schema[key].some(resolve)
+function mayBeNullable(
+  root: any,
+  schemaRegistry?: Record<string, unknown>
+): boolean {
+  const visited = new Set<string>()
+  const reaches = (schema: any): boolean => {
+    if (schema?.$ref) {
+      const refName = extractRefName(schema.$ref)
+      if (visited.has(refName)) return false
+      visited.add(refName)
+      return reaches(schemaRegistry?.[refName])
+    }
+    return (
+      isNullableSchema(schema) ||
+      ["allOf", "anyOf", "oneOf"].some(
+        (key) => Array.isArray(schema?.[key]) && schema[key].some(reaches)
+      )
     )
-)
+  }
+  return reaches(root)
+}
 
 /**
  * Stands in for the stripNullable helper's name in generated code until
@@ -236,14 +229,17 @@ export const STRIP_NULLABLE = "\u0000stripNullable"
 
 /**
  * The helper zenko.ts emits into files that use STRIP_NULLABLE. Removes
- * every ZodNullable layer, and leaves z.lazy unevaluated.
+ * ZodNullable layers down to the first one carrying a refinement, and
+ * leaves z.lazy unevaluated.
  */
 export function stripNullableHelper(name: string, typeName: string): string {
   return [
     `type ${typeName}<T> = T extends z.ZodNullable<infer U> ? ${typeName}<U> : T;`,
     `function ${name}<T extends z.ZodType>(schema: T): ${typeName}<T> {`,
     "  let current: z.ZodType = schema;",
-    "  while (current instanceof z.ZodNullable) current = current.unwrap() as z.ZodType;",
+    "  while (current instanceof z.ZodNullable && !current._zod.def.checks?.length) {",
+    "    current = current.unwrap() as z.ZodType;",
+    "  }",
     `  return current as ${typeName}<T>;`,
     "}",
   ].join("\n")
@@ -276,7 +272,12 @@ function buildAllOf(
 
   const [onlyPart] = parts
   if (parts.length === 0) return "z.object({})"
-  if (parts.length === 1) return toZod(onlyPart)
+  if (parts.length === 1) {
+    const zodType = toZod(onlyPart)
+    return ownNullable && mayBeNullable(onlyPart, schemaRegistry)
+      ? `${STRIP_NULLABLE}(${zodType})`
+      : zodType
+  }
 
   if (!isMergeableAllOf(parts, schemaRegistry)) {
     const [first, ...rest] = parts.map(toZod)

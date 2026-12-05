@@ -314,6 +314,8 @@ describe("inline specs", () => {
         }
       }
     }
+    schemas["A0"] = { ...(schemas["A0"] as object), anyOf: [ref("B0")] }
+    schemas["B0"] = { ...(schemas["B0"] as object), anyOf: [ref("A0")] }
     schemas["Pair"] = {
       allOf: [
         ref("A40"),
@@ -326,6 +328,29 @@ describe("inline specs", () => {
 })
 
 describe("nullable resolution", () => {
+  test("nested nullable aliases stay one layer deep", () => {
+    const schemas: Record<string, unknown> = {
+      A0: {
+        type: "object",
+        nullable: true,
+        properties: { a: { type: "string" } },
+      },
+    }
+    for (let i = 1; i <= 95; i++) {
+      schemas[`A${i}`] = {
+        nullable: true,
+        allOf: [{ $ref: `#/components/schemas/A${i - 1}` }],
+      }
+    }
+    schemas["Merged"] = {
+      allOf: [
+        { $ref: "#/components/schemas/A95" },
+        { type: "object", properties: { b: { type: "string" } } },
+      ],
+    }
+    expect(typeErrors(generateInline("aliases", schemas))).toEqual([])
+  })
+
   const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
   const merge = (name: string) => ({
     allOf: [
