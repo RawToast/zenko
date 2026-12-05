@@ -4,8 +4,10 @@ import {
   authApiYamlPath,
   blockscoutYamlPath,
   enumDemoYamlPath,
+  issue86JsonPath,
   nullableAllOfErrorsYamlPath,
   petstoreYamlPath,
+  schemaEdgeCasesYamlPath,
   tictactoeYamlPath,
   trainTravelYamlPath,
   fireblocksV2YamlPath,
@@ -16,8 +18,10 @@ const specInputPaths = {
   "auth-api.yaml": authApiYamlPath,
   "blockscout.yaml": blockscoutYamlPath,
   "enum-demo.yaml": enumDemoYamlPath,
+  "issue-86.json": issue86JsonPath,
   "nullable-allof-errors.yaml": nullableAllOfErrorsYamlPath,
   "petstore.yaml": petstoreYamlPath,
+  "schema-edge-cases.yaml": schemaEdgeCasesYamlPath,
   "tictactoe.yaml": tictactoeYamlPath,
   "train-travel.yaml": trainTravelYamlPath,
   "fireblocks-v2.yaml": fireblocksV2YamlPath,
@@ -147,6 +151,12 @@ async function generateTreatyModuleForGen(genFileName, treatyFileName, label) {
       "blockscout.yaml",
       "blockscout.gen.ts"
     )
+    const issue86Success = generateSchema("issue-86.json", "issue-86.gen.ts")
+    const schemaEdgeCasesSuccess = generateSchema(
+      "schema-edge-cases.yaml",
+      "schema-edge-cases.gen.ts",
+      { openEnums: ["State"] }
+    )
     if (
       !petstoreSuccess ||
       !trainTravelSuccess ||
@@ -155,7 +165,9 @@ async function generateTreatyModuleForGen(genFileName, treatyFileName, label) {
       !enumDemoSuccess ||
       !fireblocksSuccess ||
       !nullableAllOfErrorsSuccess ||
-      !blockscoutSuccess
+      !blockscoutSuccess ||
+      !issue86Success ||
+      !schemaEdgeCasesSuccess
     ) {
       process.exit(1)
     }

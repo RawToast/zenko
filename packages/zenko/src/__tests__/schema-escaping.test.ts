@@ -1,0 +1,809 @@
+import { execFileSync } from "child_process"
+import * as fs from "fs"
+import * as path from "path"
+
+import { afterAll, describe, expect, test } from "bun:test"
+import ts from "typescript"
+
+import { issue86JsonPath, schemaEdgeCasesYamlPath } from "@zenko/specs"
+
+import { parseYaml } from "../utils/yaml"
+import { generate, type GenerateOptions, type OpenAPISpec } from "../zenko"
+
+type Parser = { safeParse: (value: unknown) => { success: boolean } }
+type GeneratedModule = Record<string, Parser>
+
+const spec = parseYaml(
+  fs.readFileSync(schemaEdgeCasesYamlPath, "utf8")
+) as OpenAPISpec
+
+const tempDir = fs.mkdtempSync(path.join(import.meta.dir, ".generated-"))
+
+afterAll(() => {
+  fs.rmSync(tempDir, { recursive: true, force: true })
+})
+
+function writeGenerated(name: string, options?: GenerateOptions): string {
+  const file = path.join(tempDir, `${name}.ts`)
+  fs.writeFileSync(
+    file,
+    generate(spec, { types: { helpers: "inline" }, ...options })
+  )
+  return file
+}
+
+function typeErrors(file: string): string[] {
+  const program = ts.createProgram([file], {
+    strict: true,
+    noEmit: true,
+    skipLibCheck: true,
+    target: ts.ScriptTarget.ESNext,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+  })
+  return ts
+    .getPreEmitDiagnostics(program)
+    .map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"))
+}
+
+async function load(file: string): Promise<GeneratedModule> {
+  return (await import(file)) as GeneratedModule
+}
+
+function parses(parser: Parser | undefined, value: unknown): boolean {
+  if (!parser) throw new Error("schema was not exported")
+  return parser.safeParse(value).success
+}
+
+describe("issue #86 spec through the CLI", () => {
+  const file = path.join(tempDir, "issue-86.ts")
+  execFileSync("bun", [
+    "run",
+    path.join(import.meta.dir, "../cli.ts"),
+    issue86JsonPath,
+    file,
+  ])
+
+  test("generated file typechecks", () => {
+    expect(typeErrors(file)).toEqual([])
+  })
+
+  test("validates the values from the issue", async () => {
+    const generated = await load(file)
+    const { Item } = generated
+    expect(parses(Item, { name: "a", level: 1 })).toBe(true)
+    expect(parses(Item, { name: "a", level: "1" })).toBe(false)
+    expect(parses(Item, { name: null })).toBe(true)
+    expect(parses(Item, { name: "a", status: 'say "hi"' })).toBe(true)
+    expect(parses(Item, { name: "a", status: "back\\slash" })).toBe(true)
+    expect(parses(generated["_default"], { x: "a" })).toBe(true)
+  })
+})
+
+describe("schema escaping and OpenAPI 3.0 nullable", () => {
+  const file = writeGenerated("default-options")
+  const openEnumFile = writeGenerated("open-enums", { openEnums: true })
+
+  test("generated module typechecks", () => {
+    expect(typeErrors(file)).toEqual([])
+    expect(typeErrors(openEnumFile)).toEqual([])
+  })
+
+  test("string enum values keep their quotes and backslashes", async () => {
+    const { Item, Quote } = await load(file)
+    for (const parser of [Item, Quote]) {
+      const wrap = (v: string) =>
+        parser === Item ? { name: "a", status: v } : v
+      expect(parses(parser, wrap('say "hi"'))).toBe(true)
+      expect(parses(parser, wrap("back\\slash"))).toBe(true)
+      expect(parses(parser, wrap("backslash"))).toBe(false)
+    }
+  })
+
+  test("property names keep their quotes", async () => {
+    const { Item } = await load(file)
+    expect(parses(Item, { name: "a", 'quoted "key"': "b" })).toBe(true)
+    expect(parses(Item, { name: "a", 'quoted "key"': 1 })).toBe(false)
+  })
+
+  test("open enums keep escaped known values", async () => {
+    const { Quote } = await load(openEnumFile)
+    expect(parses(Quote, 'say "hi"')).toBe(true)
+    expect(parses(Quote, "anything else")).toBe(true)
+  })
+
+  test("open enums with a null member stay open", async () => {
+    const { State } = await load(openEnumFile)
+    expect(parses(State, "ready")).toBe(true)
+    expect(parses(State, "future")).toBe(true)
+    expect(parses(State, null)).toBe(true)
+    expect(
+      (State as unknown as { parse: (v: unknown) => unknown }).parse("null")
+    ).toBe("null")
+  })
+
+  test("numeric and boolean enums validate the original values", async () => {
+    const { Item, Level } = await load(file)
+    expect(parses(Item, { name: "a", level: 1 })).toBe(true)
+    expect(parses(Item, { name: "a", level: -3 })).toBe(true)
+    expect(parses(Item, { name: "a", level: "1" })).toBe(false)
+    expect(parses(Item, { name: "a", flag: false })).toBe(true)
+    expect(parses(Item, { name: "a", flag: "false" })).toBe(false)
+    expect(parses(Level, 2)).toBe(true)
+    expect(parses(Level, 4)).toBe(false)
+    expect(parses(Level, "2")).toBe(false)
+  })
+
+  test("nullable: true accepts null", async () => {
+    const { Item, Box } = await load(file)
+    expect(parses(Item, { name: null })).toBe(true)
+    expect(parses(Item, { name: "a", box: null })).toBe(true)
+    expect(parses(Item, { name: undefined })).toBe(false)
+    expect(parses(Box, null)).toBe(true)
+    expect(parses(Box, { size: 1 })).toBe(true)
+  })
+
+  test("allOf with a nullable part validates the intersection", async () => {
+    const { Tagged } = await load(file)
+    expect(parses(Tagged, { id: 1, tag: "a" })).toBe(true)
+    expect(parses(Tagged, { id: "1" })).toBe(false)
+    expect(parses(Tagged, null)).toBe(false)
+  })
+
+  test("allOf with a nullable part keeps merge semantics", async () => {
+    const { MergedDefaults } = await load(file)
+    const result = MergedDefaults?.safeParse({}) as {
+      success: boolean
+      data?: unknown
+    }
+    expect(result.success).toBe(true)
+    expect(result.data).toEqual({ name: "second" })
+    expect(parses(MergedDefaults, null)).toBe(false)
+  })
+
+  test("nested nullable allOf parts merge", async () => {
+    const { ChainC, AliasMerged, SelfNullableMerged, SingleAnyMerged } =
+      await load(file)
+    expect(parses(ChainC, { a: "x", b: "y", c: "z" })).toBe(true)
+    expect(parses(ChainC, null)).toBe(false)
+    expect(parses(AliasMerged, { a: "x", d: "w" })).toBe(true)
+    expect(parses(SelfNullableMerged, { i: "a", j: "b", k: "c" })).toBe(true)
+    expect(parses(SingleAnyMerged, { p: "a", q: "b" })).toBe(true)
+  })
+
+  test("intersections admit null when every part does", async () => {
+    const { NullableIntersection, NullableEnumIntersection } = await load(file)
+    expect(parses(NullableIntersection, null)).toBe(true)
+    expect(parses(NullableIntersection, "a")).toBe(true)
+    expect(parses(NullableEnumIntersection, null)).toBe(true)
+    expect(parses(NullableEnumIntersection, "a")).toBe(true)
+    expect(parses(NullableEnumIntersection, "b")).toBe(false)
+  })
+
+  test("refinements survive an outer nullable", async () => {
+    const { NotDenied } = await load(file)
+    expect(parses(NotDenied, "allow")).toBe(true)
+    expect(parses(NotDenied, null)).toBe(true)
+    expect(parses(NotDenied, "deny")).toBe(false)
+    const { Allowed } = await load(file)
+    expect(parses(Allowed, { status: "allowed" })).toBe(true)
+    expect(parses(Allowed, null)).toBe(true)
+    expect(parses(Allowed, { status: "denied" })).toBe(false)
+    const { Account } = await load(file)
+    expect(parses(Account, { id: "1", status: "allowed" })).toBe(true)
+    expect(parses(Account, { id: "1", status: "denied" })).toBe(false)
+    expect(parses(Account, null)).toBe(false)
+  })
+
+  test("$ref siblings are ignored, so allOf still merges", async () => {
+    const { Merged } = await load(file)
+    expect(parses(Merged, { id: 1, note: "n" })).toBe(true)
+    expect(parses(Merged, { id: "1" })).toBe(false)
+  })
+
+  test("a nullable discriminated union option still validates", async () => {
+    const generated = await load(file)
+    const unions = [
+      "Pet",
+      "NestedPet",
+      "InheritedPet",
+      "ShapePet",
+      "SingleShapePet",
+    ]
+    for (const parser of unions.map((name) => generated[name])) {
+      expect(parses(parser, { kind: "cat" })).toBe(true)
+      expect(parses(parser, { kind: "dog" })).toBe(true)
+      expect(parses(parser, { kind: "bird" })).toBe(false)
+    }
+  })
+
+  test("operation responses keep nullable and text enums", async () => {
+    const generated = (await load(file)) as unknown as Record<
+      string,
+      { response: Parser; errors?: Record<string, Parser> }
+    >
+    expect(parses(generated["listItems"]?.response, null)).toBe(true)
+    expect(parses(generated["listItems"]?.errors?.["badRequest"], null)).toBe(
+      true
+    )
+    expect(parses(generated["listItems"]?.response, [{ id: 1 }])).toBe(true)
+    expect(parses(generated["getCount"]?.response, "1")).toBe(true)
+    expect(parses(generated["getCount"]?.response, "3")).toBe(false)
+    expect(parses(generated["getPermissions"]?.response, "read,write")).toBe(
+      true
+    )
+    expect(parses(generated["getReadiness"]?.response, "null")).toBe(true)
+  })
+
+  test("schema names become unique valid identifiers", async () => {
+    const generated = await load(file)
+    expect(parses(generated["__default"], { x: "a" })).toBe(true)
+    expect(parses(generated["_default"], 7)).toBe(true)
+    expect(parses(generated["string"], "a")).toBe(true)
+    expect(parses(generated["report1Day"], "a")).toBe(true)
+    expect(parses(generated["async"], "a")).toBe(true)
+    expect(parses(generated["int"], 1)).toBe(true)
+    expect(parses(generated["LegacyStatus"], "a")).toBe(true)
+    expect(parses(generated["_LegacyStatus"], 1)).toBe(true)
+    const { Refs } = generated
+    expect(parses(Refs, { plain: 7, reserved: { x: "a" } })).toBe(true)
+    expect(parses(Refs, { plain: "7" })).toBe(false)
+  })
+
+  test("the nullable helper keeps public names", async () => {
+    const generated = await load(file)
+    expect(parses(generated["stripNullable"], "a")).toBe(true)
+    expect(parses(generated["StripNullable"], 1)).toBe(true)
+    expect(generated["_stripNullable"]).toHaveProperty("path")
+    expect(parses(generated["JobParameters"], { p: "a", job: "b" })).toBe(true)
+  })
+})
+
+function generateInline(
+  name: string,
+  schemas: Record<string, unknown>,
+  openapi = "3.0.3",
+  options?: GenerateOptions
+): string {
+  const file = path.join(tempDir, `${name}.ts`)
+  const inlineSpec = {
+    openapi,
+    info: { title: name, version: "1.0.0" },
+    paths: {},
+    components: { schemas },
+  } as unknown as OpenAPISpec
+  fs.writeFileSync(file, generate(inlineSpec, options))
+  return file
+}
+
+describe("inline specs", () => {
+  test("a false allOf part keeps its 0.2.1 output", async () => {
+    const file = generateInline(
+      "false-part",
+      { FalseFirst: { allOf: [false, { type: "number" }] } },
+      "3.1.0"
+    )
+    const { FalseFirst } = await load(file)
+    expect(parses(FalseFirst, 1)).toBe(true)
+    expect(parses(FalseFirst, {})).toBe(false)
+  })
+
+  test("spec strings never declare the nullable helper", () => {
+    const file = generateInline("helper-literal", {
+      Literal: { type: "string", enum: ["stripNullable(x)"] },
+    })
+    expect(fs.readFileSync(file, "utf8")).not.toContain("function ")
+  })
+
+  test("open enums keep 0.2.1 strings and real literals", async () => {
+    const file = generateInline(
+      "mixed-open",
+      {
+        Retry: { enum: [false, "linear", null] },
+        Status: { enum: ["ready", 1] },
+        Shape: { enum: ["inherit", { enabled: false }, ["read", "write"]] },
+        Count: { enum: [1, 2] },
+        HttpStatus: {
+          type: "integer",
+          enum: Array.from({ length: 64 }, (_, i) => 200 + i),
+        },
+      },
+      "3.1.0",
+      { openEnums: ["Retry", "Status", "Shape", "Count", "HttpStatus"] }
+    )
+    expect(typeErrors(file)).toEqual([])
+    const { Retry, Status, Shape, Count, HttpStatus } = (await load(
+      file
+    )) as unknown as Record<string, { parse: (value: unknown) => unknown }>
+    expect(Retry?.parse(false)).toBe(false)
+    expect(Retry?.parse(null)).toBe(null)
+    expect(Retry?.parse("linear")).toBe("linear")
+    expect(Retry?.parse("jitter")).toBe("Unknown:jitter")
+    expect(Status?.parse(1)).toBe(1)
+    expect(Status?.parse("future")).toBe("Unknown:future")
+    expect(Shape?.parse("inherit")).toBe("inherit")
+    expect(Shape?.parse("read")).toBe("Unknown:read")
+    expect(Retry?.parse("false")).toBe("false")
+    expect(Status?.parse("1")).toBe("1")
+    expect(Count?.parse(2)).toBe(2)
+    expect(Count?.parse("2")).toBe("2")
+    expect(Count?.parse("9")).toBe("Unknown:9")
+    expect(HttpStatus?.parse(263)).toBe(263)
+    expect(HttpStatus?.parse("999")).toBe("Unknown:999")
+  })
+
+  test("structured enum members keep their 0.2.1 strings", async () => {
+    const policy = {
+      type: ["string", "object"],
+      properties: { seconds: { type: "integer" } },
+      enum: ["inherit", { seconds: 30 }, { seconds: 60 }],
+    }
+    const file = generateInline(
+      "mixed-closed",
+      {
+        CachePolicy: policy,
+        Access: { enum: ["inherit", ["read"], ["read", "write"]] },
+        Limit: { enum: [1, { max: 2 }] },
+        Settings: { type: "object", properties: { policy } },
+      },
+      "3.1.0"
+    )
+    fs.appendFileSync(
+      file,
+      '\nexport const access: string = Access.parse("read,write");\n'
+    )
+    expect(typeErrors(file)).toEqual([])
+    const { CachePolicy, Access, Limit, Settings } = await load(file)
+    expect(parses(CachePolicy, "inherit")).toBe(true)
+    expect(parses(CachePolicy, "other")).toBe(false)
+    expect(parses(CachePolicy, { seconds: 45 })).toBe(false)
+    expect(parses(Access, "read,write")).toBe(true)
+    expect(parses(Access, "unlisted")).toBe(false)
+    expect(parses(Limit, 1)).toBe(true)
+    expect(parses(Limit, "1")).toBe(false)
+    expect(parses(Settings, { policy: "inherit" })).toBe(true)
+    expect(parses(Settings, { policy: { seconds: 45 } })).toBe(false)
+  })
+
+  test("inline enums keep their 0.2.1 shape", async () => {
+    const file = generateInline("inline-enums", {
+      Wrapper: {
+        type: "object",
+        properties: {
+          mode: { enum: [{ seconds: 30 }, { seconds: 60 }] },
+          level: { enum: [1] },
+          scope: { enum: [["read", "write"]] },
+          limit: { enum: [{ max: 2 }] },
+        },
+        required: ["mode"],
+      },
+    })
+    fs.appendFileSync(
+      file,
+      "\nexport const modes: readonly string[] = Wrapper.shape.mode.options;\n"
+    )
+    expect(typeErrors(file)).toEqual([])
+    const { Wrapper } = await load(file)
+    expect(parses(Wrapper, { mode: "[object Object]", level: 1 })).toBe(true)
+    expect(parses(Wrapper, { level: "1" })).toBe(false)
+    expect(parses(Wrapper, { mode: "[object Object]", scope: "write" })).toBe(
+      true
+    )
+    expect(
+      parses(Wrapper, { mode: "[object Object]", limit: "[object Object]" })
+    ).toBe(true)
+  })
+
+  test("an empty open enum accepts every string as unknown", async () => {
+    const file = generateInline(
+      "empty-open",
+      { Upcoming: { type: "string", enum: [] } },
+      "3.0.3",
+      { openEnums: true }
+    )
+    fs.appendFileSync(
+      file,
+      "\nexport const known: readonly string[] = Upcoming.options[0].options;\n"
+    )
+    expect(typeErrors(file)).toEqual([])
+    const { Upcoming } = (await load(file)) as unknown as Record<
+      string,
+      { parse: (value: unknown) => unknown }
+    >
+    expect(Upcoming?.parse("draft")).toBe("Unknown:draft")
+  })
+
+  test("open enums keep the 0.2.1 option order", async () => {
+    const file = generateInline(
+      "open-order",
+      { Count: { enum: [1, 2] } },
+      "3.1.0",
+      { openEnums: true }
+    )
+    fs.appendFileSync(
+      file,
+      '\nexport const draft: string = Count.options[1].parse("draft");\n'
+    )
+    expect(typeErrors(file)).toEqual([])
+    const { draft } = (await load(file)) as unknown as { draft: string }
+    expect(draft).toBe("Unknown:draft")
+  })
+
+  for (const optionalType of ["nullable", "nullish"] as const) {
+    test(`optional nullable fields keep one nullable layer (${optionalType})`, async () => {
+      const file = generateInline(
+        `optional-${optionalType}`,
+        {
+          Nickname: { type: "string", nullable: true },
+          DisplayName: { $ref: "#/components/schemas/Nickname" },
+          Status: { type: "string", enum: ["ready", null] },
+          Address: {
+            type: "object",
+            nullable: true,
+            properties: { city: { type: "string" } },
+          },
+          ShippingAddress: {
+            $ref: "#/components/schemas/Address",
+            type: "object",
+            properties: { city: { type: "string" } },
+          },
+          Profile: {
+            type: "object",
+            properties: {
+              mode: { type: "string", nullable: true, enum: ["read", "write"] },
+              nickname: { $ref: "#/components/schemas/Nickname" },
+              comment: { anyOf: [{ $ref: "#/components/schemas/Nickname" }] },
+              note: { oneOf: [{ type: "string", nullable: true }] },
+              alias: { $ref: "#/components/schemas/DisplayName" },
+              composition: {
+                type: "string",
+                nullable: true,
+                anyOf: [{ $ref: "#/components/schemas/Nickname" }],
+              },
+              inlineComposition: {
+                nullable: true,
+                oneOf: [{ type: "string", nullable: true }],
+              },
+              status: { $ref: "#/components/schemas/Status" },
+              shipping: { $ref: "#/components/schemas/ShippingAddress" },
+              plain: { type: "string" },
+            },
+          },
+        },
+        "3.1.0",
+        { types: { optionalType }, openEnums: ["Status"] }
+      )
+      const unwrap =
+        optionalType === "nullish" ? ".unwrap().unwrap()" : ".unwrap()"
+      fs.appendFileSync(
+        file,
+        `\nexport const modes: readonly string[] = Profile.shape.mode${unwrap}.options;\n` +
+          `export const nick: string = Profile.shape.nickname${unwrap}.min(2).parse("Ada");\n` +
+          `export const comment: string = Profile.shape.comment${unwrap}.min(2).parse("ok");\n` +
+          `export const note: string = Profile.shape.note${unwrap}.min(2).parse("ok");\n` +
+          `export const alias: string = Profile.shape.alias${unwrap}.min(2).parse("ok");\n` +
+          `export const composition: string = Profile.shape.composition${unwrap}.min(2).parse("ok");\n` +
+          `export const inlineComposition: string = Profile.shape.inlineComposition${unwrap}.min(2).parse("ok");\n` +
+          `export const known: readonly string[] = Profile.shape.status${unwrap}.options[0].options;\n` +
+          `export const shipping: Profile["shipping"] = Profile.shape.shipping.parse(null);\n` +
+          `export const plain: string | null | undefined = Profile.shape.plain.parse(null);\n`
+      )
+      expect(typeErrors(file)).toEqual([])
+      const generated = (await load(file)) as unknown as Record<string, unknown>
+      expect(generated["modes"]).toEqual(["read", "write"])
+      expect(generated["nick"]).toBe("Ada")
+      expect(generated["comment"]).toBe("ok")
+      expect(generated["note"]).toBe("ok")
+      expect(generated["alias"]).toBe("ok")
+      expect(generated["composition"]).toBe("ok")
+      expect(generated["inlineComposition"]).toBe("ok")
+      expect(generated["known"]).toEqual(["ready", "null"])
+      expect(generated["shipping"]).toBe(null)
+    })
+  }
+
+  test("inline bodies keep one nullable layer", async () => {
+    const body = {
+      content: {
+        "application/json": {
+          schema: {
+            type: "object",
+            properties: {
+              nickname: { $ref: "#/components/schemas/Nickname" },
+            },
+          },
+        },
+      },
+    }
+    const file = path.join(tempDir, "inline-bodies.ts")
+    const spec = {
+      openapi: "3.0.3",
+      info: { title: "inline bodies", version: "1.0.0" },
+      paths: {
+        "/profile": {
+          post: {
+            operationId: "createProfile",
+            requestBody: body,
+            responses: { "200": { description: "ok", ...body } },
+          },
+        },
+      },
+      components: { schemas: { Nickname: { type: "string", nullable: true } } },
+    } as unknown as OpenAPISpec
+    fs.writeFileSync(
+      file,
+      generate(spec, {
+        types: { optionalType: "nullish", helpers: "inline" },
+      }) +
+        '\nexport const request: string = CreateProfileRequest.shape.nickname.unwrap().unwrap().min(2).parse("Ada");\n' +
+        'export const response: string = CreateProfileResponse.shape.nickname.unwrap().unwrap().min(2).parse("Ada");\n'
+    )
+    expect(typeErrors(file)).toEqual([])
+    const generated = (await load(file)) as unknown as Record<string, unknown>
+    expect(generated["request"]).toBe("Ada")
+    expect(generated["response"]).toBe("Ada")
+  })
+
+  test("open enum prefixes are emitted literally", async () => {
+    const unknownPrefix = "\u0000stripNullable`${x}\\"
+    const file = generateInline(
+      "prefix",
+      { Status: { type: "string", enum: ["ok"] } },
+      "3.0.3",
+      { openEnums: { open: true, unknownPrefix } }
+    )
+    expect(typeErrors(file)).toEqual([])
+    const { Status } = (await load(file)) as unknown as Record<
+      string,
+      { parse: (value: unknown) => unknown }
+    >
+    expect(Status?.parse("new")).toBe(`${unknownPrefix}new`)
+  })
+
+  test("shared references are resolved once", async () => {
+    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+    const schemas: Record<string, unknown> = {
+      A0: { type: "object", properties: { a: { type: "string" } } },
+      B0: { type: "object", properties: { b: { type: "string" } } },
+    }
+    for (let i = 1; i <= 40; i++) {
+      for (const tag of ["A", "B"]) {
+        schemas[`${tag}${i}`] = {
+          type: "object",
+          properties: { [`${tag}${i}`]: { type: "number" } },
+          anyOf: [ref(`A${i - 1}`), ref(`B${i - 1}`)],
+        }
+      }
+    }
+    schemas["A0"] = { ...(schemas["A0"] as object), anyOf: [ref("B0")] }
+    schemas["B0"] = { ...(schemas["B0"] as object), anyOf: [ref("A0")] }
+    schemas["Pair"] = {
+      allOf: [
+        ref("A40"),
+        { type: "object", properties: { other: { type: "string" } } },
+      ],
+    }
+    const { Pair } = await load(generateInline("graph", schemas))
+    expect(parses(Pair, { other: "s" })).toBe(true)
+  })
+})
+
+describe("nullable resolution", () => {
+  test("nested nullable aliases stay one layer deep", () => {
+    const schemas: Record<string, unknown> = {
+      A0: {
+        type: "object",
+        nullable: true,
+        properties: { a: { type: "string" } },
+      },
+    }
+    for (let i = 1; i <= 95; i++) {
+      schemas[`A${i}`] = {
+        nullable: true,
+        allOf: [{ $ref: `#/components/schemas/A${i - 1}` }],
+      }
+    }
+    schemas["Merged"] = {
+      allOf: [
+        { $ref: "#/components/schemas/A95" },
+        { type: "object", properties: { b: { type: "string" } } },
+      ],
+    }
+    expect(typeErrors(generateInline("aliases", schemas))).toEqual([])
+  })
+
+  const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+  const merge = (name: string) => ({
+    allOf: [
+      ref(name),
+      { type: "object", properties: { n: { type: "number" } } },
+    ],
+  })
+  const cycle = {
+    B: { additionalProperties: true, anyOf: [ref("A")] },
+    A: {
+      additionalProperties: true,
+      anyOf: [ref("B")],
+      oneOf: [{ type: "object", nullable: true }],
+    },
+  }
+
+  test("a reference cycle does not hide a nullable component", async () => {
+    for (const [name, schemas] of [
+      ["cycle-pq", { ...cycle, P: merge("A"), Q: merge("B") }],
+      ["cycle-qp", { ...cycle, Q: merge("B"), P: merge("A") }],
+    ] as const) {
+      const { P, Q } = await load(generateInline(name, schemas))
+      expect(parses(P, { n: 1 })).toBe(true)
+      expect(parses(Q, { n: 1 })).toBe(true)
+    }
+  })
+
+  test("each generation reads the spec as it is", async () => {
+    const schemas: Record<string, any> = {
+      A: { type: "object", properties: { a: { type: "string" } } },
+      P: merge("A"),
+    }
+    const inlineSpec = {
+      openapi: "3.0.3",
+      info: { title: "edit", version: "1.0.0" },
+      paths: {},
+      components: { schemas },
+    } as unknown as OpenAPISpec
+    generate(inlineSpec)
+    schemas["A"].nullable = true
+    const file = path.join(tempDir, "edited.ts")
+    fs.writeFileSync(file, generate(inlineSpec))
+    const { P } = await load(file)
+    expect(parses(P, { n: 1 })).toBe(true)
+  })
+})
+
+describe("names TypeScript accepts only as values", () => {
+  const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+  const namedSpec = (schemas: Record<string, unknown>) =>
+    ({
+      openapi: "3.0.3",
+      info: { title: "names", version: "1.0.0" },
+      paths: {
+        "/value": {
+          get: {
+            operationId: "_as",
+            responses: {
+              "200": {
+                description: "ok",
+                content: { "application/json": { schema: ref("as") } },
+              },
+            },
+          },
+        },
+      },
+      components: { schemas },
+    }) as unknown as OpenAPISpec
+
+  test("keep their 0.2.1 export and named options", async () => {
+    const file = path.join(tempDir, "value-names.ts")
+    const code = generate(
+      namedSpec({
+        as: { type: "string", enum: ["ready"] },
+        _asKnown: { type: "integer" },
+      }),
+      { openEnums: ["as"], types: { helpers: "inline" } }
+    )
+    fs.writeFileSync(file, code)
+    expect(typeErrors(file)).toEqual([])
+    const generated = (await load(file)) as unknown as Record<
+      string,
+      Parser & { parse: (value: unknown) => unknown; path: () => string }
+    >
+    expect(generated["as"]?.parse("future")).toBe("Unknown:future")
+    expect(parses(generated["_asKnown"], 1)).toBe(true)
+    expect(generated["_as"]?.path()).toBe("/value")
+  })
+
+  test("drop characters toCamelCase removes", async () => {
+    const file = generateInline("unicode-name", { Café: { type: "string" } })
+    expect(typeErrors(file)).toEqual([])
+    expect(parses((await load(file))["Caf"], "ok")).toBe(true)
+  })
+
+  test("keep the name 0.2.1 derived from the component key", async () => {
+    const file = generateInline("value-name-suffix", {
+      "as-": { type: "string" },
+    })
+    expect(typeErrors(file)).toEqual([])
+    const generated = await load(file)
+    expect(parses(generated["as"], "ok")).toBe(true)
+  })
+})
+
+describe("operation filtering", () => {
+  test("unselected schemas do not take names", async () => {
+    const file = path.join(tempDir, "filtered.ts")
+    const filteredSpec = {
+      openapi: "3.0.3",
+      info: { title: "filtered", version: "1.0.0" },
+      paths: {
+        "/pets": {
+          get: {
+            operationId: "getPet",
+            responses: {
+              "200": {
+                description: "ok",
+                content: {
+                  "application/json": {
+                    schema: { $ref: "#/components/schemas/Pet-Name" },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      components: {
+        schemas: {
+          "Pet-Name": { type: "string" },
+          PetName: { type: "number" },
+        },
+      },
+    } as unknown as OpenAPISpec
+    fs.writeFileSync(
+      file,
+      generate(filteredSpec, {
+        operationIds: ["getPet"],
+        types: { helpers: "inline" },
+      })
+    )
+    expect(typeErrors(file)).toEqual([])
+    const { PetName, getPet } = (await load(file)) as unknown as Record<
+      string,
+      Parser & { response: Parser }
+    >
+    expect(parses(PetName, "rex")).toBe(true)
+    expect(parses(getPet?.response, "rex")).toBe(true)
+  })
+})
+
+describe("recursive nullable allOf", () => {
+  test("loads and validates", async () => {
+    const file = path.join(tempDir, "recursive.ts")
+    const recursiveSpec = {
+      openapi: "3.0.3",
+      info: { title: "Recursive", version: "1.0.0" },
+      paths: {},
+      components: {
+        schemas: {
+          Node: {
+            type: "object",
+            nullable: true,
+            properties: {
+              child: { allOf: [{ $ref: "#/components/schemas/Node" }, {}] },
+            },
+          },
+          Base: {
+            nullable: true,
+            anyOf: [
+              {
+                type: "object",
+                properties: {
+                  child: { $ref: "#/components/schemas/Extended" },
+                },
+              },
+            ],
+          },
+          Extended: {
+            allOf: [
+              { $ref: "#/components/schemas/Base" },
+              { type: "object", properties: { name: { type: "string" } } },
+            ],
+          },
+        },
+      },
+    } as unknown as OpenAPISpec
+    fs.writeFileSync(file, generate(recursiveSpec))
+    const { Node, Base } = await load(file)
+    expect(parses(Node, { child: {} })).toBe(true)
+    expect(parses(Node, null)).toBe(true)
+    expect(parses(Base, { child: { name: "a" } })).toBe(true)
+  })
+})
