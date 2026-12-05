@@ -229,16 +229,18 @@ export const STRIP_NULLABLE = "\u0000stripNullable"
 
 /**
  * The helper zenko.ts emits into files that use STRIP_NULLABLE. Removes
- * ZodNullable layers down to the first one carrying a refinement, and
- * leaves z.lazy unevaluated.
+ * every ZodNullable layer, moving any refinement on a layer onto the
+ * schema it wraps, and leaves z.lazy unevaluated.
  */
 export function stripNullableHelper(name: string, typeName: string): string {
   return [
     `type ${typeName}<T> = T extends z.ZodNullable<infer U> ? ${typeName}<U> : T;`,
     `function ${name}<T extends z.ZodType>(schema: T): ${typeName}<T> {`,
     "  let current: z.ZodType = schema;",
-    "  while (current instanceof z.ZodNullable && !current._zod.def.checks?.length) {",
+    "  while (current instanceof z.ZodNullable) {",
+    '    const checks = (current._zod.def.checks ?? []) as Parameters<z.ZodType["check"]>;',
     "    current = current.unwrap() as z.ZodType;",
+    "    if (checks.length > 0) current = current.check(...checks);",
     "  }",
     `  return current as ${typeName}<T>;`,
     "}",

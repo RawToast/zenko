@@ -186,6 +186,10 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
     expect(parses(Allowed, { status: "allowed" })).toBe(true)
     expect(parses(Allowed, null)).toBe(true)
     expect(parses(Allowed, { status: "denied" })).toBe(false)
+    const { Account } = await load(file)
+    expect(parses(Account, { id: "1", status: "allowed" })).toBe(true)
+    expect(parses(Account, { id: "1", status: "denied" })).toBe(false)
+    expect(parses(Account, null)).toBe(false)
   })
 
   test("$ref siblings are ignored, so allOf still merges", async () => {

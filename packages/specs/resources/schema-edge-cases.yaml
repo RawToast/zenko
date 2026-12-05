@@ -374,3 +374,22 @@ components:
                   - denied
             required:
               - status
+    Account:
+      allOf:
+        - type: object
+          required:
+            - id
+          properties:
+            id:
+              type: string
+        - type: object
+          anyOf:
+            - $ref: "#/components/schemas/StatusBase"
+          not:
+            type: object
+            required:
+              - status
+            properties:
+              status:
+                enum:
+                  - denied
