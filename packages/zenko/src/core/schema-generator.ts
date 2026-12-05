@@ -59,15 +59,22 @@ export function generateZodSchema(
     : undefined
   const knownValues = enumValues?.filter((value) => value !== null)
   if (
-    knownValues?.length &&
-    isStringEnum(knownValues) &&
+    knownValues?.some((value) => typeof value === "string") &&
     isOpenEnum(name, options.openEnums)
   ) {
     const p = escapeTemplateText(options.openEnumPrefix)
+    const unknownString = `z.string().transform((v): \`${p}\${string}\` => \`${p}\${v}\`)`
+    const nullable = (zodType: string) =>
+      isNullableSchema(schema) || enumValues?.includes(null)
+        ? `${zodType}.nullable()`
+        : zodType
+    if (!isStringEnum(knownValues)) {
+      // Other members keep their literals, so `false` still validates.
+      return `export const ${name} = ${nullable(`${buildEnum(knownValues)}.or(\n  ${unknownString}\n)`)};`
+    }
     const known = knownValues.map((v) => JSON.stringify(v)).join(", ")
-    const openEnum = `z.enum(${name}Known).or(\n  z.string().transform((v): \`${p}\${string}\` => \`${p}\${v}\`)\n)`
-    const acceptsNull = isNullableSchema(schema) || enumValues?.includes(null)
-    return `const ${name}Known = [${known}] as const;\nexport const ${name} = ${acceptsNull ? `${openEnum}.nullable()` : openEnum};`
+    const openEnum = `z.enum(${name}Known).or(\n  ${unknownString}\n)`
+    return `const ${name}Known = [${known}] as const;\nexport const ${name} = ${nullable(openEnum)};`
   }
 
   return `export const ${name} = ${applyNullable(
@@ -238,9 +245,12 @@ export function stripNullableHelper(name: string, typeName: string): string {
     `function ${name}<T extends z.ZodType>(schema: T): ${typeName}<T> {`,
     "  let current: z.ZodType = schema;",
     "  while (current instanceof z.ZodNullable) {",
-    "    const checks = (current._zod.def.checks ?? []) as never[];",
+    "    // Zod 4 keeps refinements on the nullable layer; Zod 3 wraps it instead.",
+    "    const checks = (current as unknown as { _zod?: { def: { checks?: unknown[] } } })._zod?.def.checks ?? [];",
     "    current = current.unwrap() as z.ZodType;",
-    "    if (checks.length > 0) current = current.check(...checks);",
+    "    if (checks.length > 0) {",
+    "      current = (current as unknown as { check: (...checks: unknown[]) => z.ZodType }).check(...checks);",
+    "    }",
     "  }",
     `  return current as ${typeName}<T>;`,
     "}",

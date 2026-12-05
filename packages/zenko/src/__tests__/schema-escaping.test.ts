@@ -288,6 +288,24 @@ describe("inline specs", () => {
     expect(fs.readFileSync(file, "utf8")).not.toContain("function ")
   })
 
+  test("open enums keep members that are not strings", async () => {
+    const file = generateInline(
+      "mixed-open",
+      { Retry: { enum: [false, "linear", null] } },
+      "3.1.0",
+      { openEnums: ["Retry"] }
+    )
+    expect(typeErrors(file)).toEqual([])
+    const { Retry } = (await load(file)) as unknown as Record<
+      string,
+      { parse: (value: unknown) => unknown }
+    >
+    expect(Retry?.parse(false)).toBe(false)
+    expect(Retry?.parse(null)).toBe(null)
+    expect(Retry?.parse("linear")).toBe("linear")
+    expect(Retry?.parse("jitter")).toBe("Unknown:jitter")
+  })
+
   test("open enum prefixes are emitted literally", async () => {
     const unknownPrefix = "\u0000stripNullable`${x}\\"
     const file = generateInline(
