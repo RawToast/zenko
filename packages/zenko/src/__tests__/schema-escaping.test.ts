@@ -291,12 +291,15 @@ describe("inline specs", () => {
   test("open enums keep members that are not strings", async () => {
     const file = generateInline(
       "mixed-open",
-      { Retry: { enum: [false, "linear", null] } },
+      {
+        Retry: { enum: [false, "linear", null] },
+        Status: { enum: ["ready", 1] },
+      },
       "3.1.0",
-      { openEnums: ["Retry"] }
+      { openEnums: ["Retry", "Status"] }
     )
     expect(typeErrors(file)).toEqual([])
-    const { Retry } = (await load(file)) as unknown as Record<
+    const { Retry, Status } = (await load(file)) as unknown as Record<
       string,
       { parse: (value: unknown) => unknown }
     >
@@ -304,6 +307,8 @@ describe("inline specs", () => {
     expect(Retry?.parse(null)).toBe(null)
     expect(Retry?.parse("linear")).toBe("linear")
     expect(Retry?.parse("jitter")).toBe("Unknown:jitter")
+    expect(Status?.parse(1)).toBe(1)
+    expect(Status?.parse("future")).toBe("Unknown:future")
   })
 
   test("open enum prefixes are emitted literally", async () => {
@@ -461,6 +466,12 @@ describe("names TypeScript accepts only as values", () => {
     expect(generated["as"]?.parse("future")).toBe("Unknown:future")
     expect(parses(generated["_asKnown"], 1)).toBe(true)
     expect(generated["_as"]?.path()).toBe("/value")
+  })
+
+  test("keep Unicode identifiers", async () => {
+    const file = generateInline("unicode-name", { Café: { type: "string" } })
+    expect(typeErrors(file)).toEqual([])
+    expect(parses((await load(file))["Café"], "ok")).toBe(true)
   })
 
   test("keep the name 0.2.1 derived from the component key", async () => {

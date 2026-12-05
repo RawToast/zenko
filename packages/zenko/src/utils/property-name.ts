@@ -168,7 +168,8 @@ const reservedSchemaNames = new Set([
 
 function isUsableSchemaName(name: string): boolean {
   return (
-    /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(name) && !reservedSchemaNames.has(name)
+    /^[\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*$/u.test(name) &&
+    !reservedSchemaNames.has(name)
   )
 }
 
@@ -206,7 +207,10 @@ export function buildSchemaNameMap(names: string[]): Map<string, string> {
 
   for (const name of names) {
     if (nameMap.has(name)) continue
-    let identifier = toCamelCase(name).replace(/[^a-zA-Z0-9_$]/g, "_")
+    let identifier = toCamelCase(name).replace(
+      /[^\p{ID_Continue}$\u200C\u200D]/gu,
+      "_"
+    )
     while (!isUsableSchemaName(identifier) || taken.has(identifier)) {
       identifier = `_${identifier}`
     }
