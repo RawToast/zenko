@@ -69,9 +69,9 @@ export function normalizeResponseSchema(contentType: string, schema?: any) {
   if (schema.$ref) return schema
   const nullable = schema.nullable === true ? { nullable: true } : {}
   if (schema.enum) {
-    const enumValues = schema.enum.map((value: unknown) =>
-      value === null ? value : legacyEnumString(value)
-    )
+    // A text body is always a string, so every member matches by the
+    // string 0.2.1 produced for it.
+    const enumValues = [...new Set(schema.enum.map(legacyEnumString))]
     return { type: "string", enum: enumValues, ...nullable }
   }
   return { type: "string", ...nullable }

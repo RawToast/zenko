@@ -72,6 +72,20 @@ paths:
                   - - read
                   - - read
                     - write
+  /readiness:
+    get:
+      operationId: getReadiness
+      responses:
+        "200":
+          description: ok
+          content:
+            text/plain:
+              schema:
+                type: string
+                nullable: true
+                enum:
+                  - ready
+                  - null
 components:
   schemas:
     Item:

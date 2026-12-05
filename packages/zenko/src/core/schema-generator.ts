@@ -61,22 +61,20 @@ export function generateZodSchema(
   const knownValues = enumValues?.filter((value) => value !== null)
   if (knownValues?.length && isOpenEnum(name, options.openEnums)) {
     const p = escapeTemplateText(options.openEnumPrefix)
-    // 0.2.1 matched every member by its string form; numbers and booleans
-    // now also match as themselves.
+    // 0.2.1 matched every member by its string form; other members now also
+    // match as themselves.
     const known = [...new Set(enumValues?.map(legacyEnumString))]
       .map((value) => JSON.stringify(value))
       .join(", ")
-    const literals = knownValues
-      .filter(
-        (value) => isPrimitiveConstValue(value) && typeof value !== "string"
-      )
-      .map((value) => `z.literal(${JSON.stringify(value)})`)
+    const members = knownValues
+      .filter((value) => typeof value !== "string")
+      .map(buildEnumMember)
     const unknownString = `z.string().transform((v): \`${p}\${string}\` => \`${p}\${v}\`)`
     // One flat union: chained .or() nests a type per member, which a long
     // numeric enum turns into TS2589.
     const openEnum =
-      literals.length > 0
-        ? `z.union([\n  z.enum(${name}Known),\n${literals.map((literal) => `  ${literal},\n`).join("")}  ${unknownString},\n])`
+      members.length > 0
+        ? `z.union([\n  z.enum(${name}Known),\n${members.map((member) => `  ${member},\n`).join("")}  ${unknownString},\n])`
         : `z.enum(${name}Known).or(\n  ${unknownString}\n)`
     const acceptsNull = isNullableSchema(schema) || enumValues?.includes(null)
     return `const ${name}Known = [${known}] as const;\nexport const ${name} = ${acceptsNull ? `${openEnum}.nullable()` : openEnum};`
@@ -95,7 +93,7 @@ function buildNamedZodType(
   nameMap?: Map<string, string>,
   schemaRegistry?: Record<string, unknown>
 ): string {
-  if (isPrimitiveEnum(schema.enum)) {
+  if (Array.isArray(schema.enum)) {
     return buildEnum(schema.enum)
   }
 
@@ -141,13 +139,29 @@ function isStringEnum(values: unknown): values is string[] {
 
 /**
  * Builds a Zod type for an OpenAPI `enum`. String enums become `z.enum`;
- * enums with numbers, booleans or null become a union of literals.
+ * other enums become a union that matches each member exactly.
  */
 function buildEnum(values: unknown[]): string {
-  const literals = values.map((value) => JSON.stringify(value))
-  if (isStringEnum(values)) return `z.enum([${literals.join(", ")}])`
-  if (literals.length === 1) return `z.literal(${literals[0]})`
-  return `z.union([${literals.map((literal) => `z.literal(${literal})`).join(", ")}])`
+  if (isStringEnum(values)) {
+    return `z.enum([${values.map((value) => JSON.stringify(value)).join(", ")}])`
+  }
+  const members = values.map(buildEnumMember)
+  if (members.length === 1) return members[0] ?? "z.never()"
+  return `z.union([${members.join(", ")}])`
+}
+
+/** Matches one enum member exactly, including objects and arrays. */
+function buildEnumMember(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `z.tuple([${value.map(buildEnumMember).join(", ")}])`
+  }
+  if (value !== null && typeof value === "object") {
+    const shape = Object.entries(value).map(
+      ([key, item]) => `${JSON.stringify(key)}: ${buildEnumMember(item)}`
+    )
+    return `z.object({${shape.length > 0 ? ` ${shape.join(", ")} ` : ""}}).strict()`
+  }
+  return `z.literal(${JSON.stringify(value)})`
 }
 
 /** Escapes text for use inside a template literal or template type. */
@@ -315,10 +329,6 @@ function buildAllOf(
 
 function applyNullable(zodType: string, schema: any): string {
   return isNullableSchema(schema) ? `${zodType}.nullable()` : zodType
-}
-
-function isPrimitiveEnum(values: unknown): values is unknown[] {
-  return Array.isArray(values) && values.every(isPrimitiveConstValue)
 }
 
 function buildZodUnion(
@@ -763,10 +773,8 @@ function buildZodType(
     return `z.literal(${JSON.stringify(schema.const)})`
   }
 
-  if (isPrimitiveEnum(schema.enum)) {
-    if (schema.enum.length === 1) {
-      return `z.literal(${JSON.stringify(schema.enum[0])})`
-    }
+  if (Array.isArray(schema.enum)) {
+    if (schema.enum.length === 1) return buildEnumMember(schema.enum[0])
     return buildEnum(schema.enum)
   }
 

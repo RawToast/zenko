@@ -232,6 +232,7 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
     expect(parses(generated["getPermissions"]?.response, "read,write")).toBe(
       true
     )
+    expect(parses(generated["getReadiness"]?.response, "null")).toBe(true)
   })
 
   test("schema names become unique valid identifiers", async () => {
@@ -322,6 +323,8 @@ describe("inline specs", () => {
     expect(Status?.parse("future")).toBe("Unknown:future")
     expect(Shape?.parse("inherit")).toBe("inherit")
     expect(Shape?.parse("read")).toBe("Unknown:read")
+    expect(Shape?.parse({ enabled: false })).toEqual({ enabled: false })
+    expect(Shape?.parse(["read", "write"])).toEqual(["read", "write"])
     expect(Retry?.parse("false")).toBe("false")
     expect(Status?.parse("1")).toBe("1")
     expect(Count?.parse(2)).toBe(2)
@@ -329,6 +332,39 @@ describe("inline specs", () => {
     expect(Count?.parse("9")).toBe("Unknown:9")
     expect(HttpStatus?.parse(263)).toBe(263)
     expect(HttpStatus?.parse("999")).toBe("Unknown:999")
+  })
+
+  test("closed enums match structured members exactly", async () => {
+    const policy = {
+      type: ["string", "object"],
+      properties: { seconds: { type: "integer" } },
+      enum: ["inherit", { seconds: 30 }, { seconds: 60 }],
+    }
+    const file = generateInline(
+      "mixed-closed",
+      {
+        CachePolicy: policy,
+        Settings: {
+          type: "object",
+          properties: {
+            policy,
+            mode: { enum: [{ scope: ["a", null] }] },
+          },
+        },
+      },
+      "3.1.0"
+    )
+    expect(typeErrors(file)).toEqual([])
+    const { CachePolicy, Settings } = await load(file)
+    expect(parses(CachePolicy, "inherit")).toBe(true)
+    expect(parses(CachePolicy, { seconds: 30 })).toBe(true)
+    expect(parses(CachePolicy, { seconds: 45 })).toBe(false)
+    expect(parses(CachePolicy, { seconds: 30, extra: 1 })).toBe(false)
+    expect(parses(CachePolicy, "other")).toBe(false)
+    expect(parses(Settings, { policy: "inherit" })).toBe(true)
+    expect(parses(Settings, { policy: { seconds: 45 } })).toBe(false)
+    expect(parses(Settings, { mode: { scope: ["a", null] } })).toBe(true)
+    expect(parses(Settings, { mode: { scope: ["a"] } })).toBe(false)
   })
 
   test("open enum prefixes are emitted literally", async () => {
