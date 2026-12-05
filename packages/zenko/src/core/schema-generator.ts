@@ -115,6 +115,51 @@ function isNullableOutput(zodType: string, options: SchemaOptions): boolean {
   )
 }
 
+/** Whether generated code accepts null at its top level. */
+function acceptsNullOutput(zodType: string, options: SchemaOptions): boolean {
+  if (
+    isNullableOutput(zodType, options) ||
+    zodType === "z.null()" ||
+    zodType === "z.literal(null)"
+  ) {
+    return true
+  }
+  return (
+    unionMembers(zodType)?.some((member) =>
+      acceptsNullOutput(member, options)
+    ) ?? false
+  )
+}
+
+/** The member expressions of generated code that is one `z.union([...])`. */
+function unionMembers(zodType: string): string[] | undefined {
+  const prefix = "z.union(["
+  if (!zodType.startsWith(prefix) || !zodType.endsWith("])")) return undefined
+  const members: string[] = []
+  let depth = 0
+  let start = prefix.length
+  let quote: string | undefined
+  for (let i = start; i < zodType.length - 2; i++) {
+    const char = zodType[i]
+    if (quote) {
+      if (char === "\\") i++
+      else if (char === quote) quote = undefined
+    } else if (char === '"' || char === "`") {
+      quote = char
+    } else if ("([{".includes(char!)) {
+      depth++
+    } else if (")]}".includes(char!)) {
+      if (--depth < 0) return undefined
+    } else if (char === "," && depth === 0) {
+      members.push(zodType.slice(start, i).trim())
+      start = i + 1
+    }
+  }
+  if (depth !== 0 || quote) return undefined
+  members.push(zodType.slice(start, -2).trim())
+  return members
+}
+
 function buildNamedZodType(
   name: string,
   schema: any,
@@ -1009,9 +1054,14 @@ function buildZodType(
 
 function getDiscriminatorRequiredProperties(
   schemaRegistry: Record<string, unknown> | undefined,
-  currentSchemaName: string | undefined
+  currentSchemaName: string | undefined,
+  nameMap: Map<string, string> | undefined
 ): Set<string> {
   if (!schemaRegistry || !currentSchemaName) return new Set()
+  const isCurrent = (ref: string) => {
+    const refName = extractRefName(ref)
+    return (nameMap?.get(refName) ?? refName) === currentSchemaName
+  }
 
   const requiredProperties = new Set<string>()
   for (const schema of Object.values(schemaRegistry)) {
@@ -1021,15 +1071,14 @@ function getDiscriminatorRequiredProperties(
 
     const oneOfSchemas = (schema as any).oneOf as any[]
     const matchesOneOf = oneOfSchemas.some(
-      (part) => part?.$ref && extractRefName(part.$ref) === currentSchemaName
+      (part) => typeof part?.$ref === "string" && isCurrent(part.$ref)
     )
 
     const mappingValues = Object.values(
       (schema as any).discriminator?.mapping ?? {}
     )
     const matchesMapping = mappingValues.some(
-      (value) =>
-        typeof value === "string" && extractRefName(value) === currentSchemaName
+      (value) => typeof value === "string" && isCurrent(value)
     )
 
     if (matchesOneOf || matchesMapping) {
@@ -1064,7 +1113,8 @@ export function buildZodObject(
   const properties: string[] = []
   const discriminatorRequiredProperties = getDiscriminatorRequiredProperties(
     schemaRegistry,
-    currentSchemaName
+    currentSchemaName,
+    nameMap
   )
   const requiredProps = new Set([
     ...(schema.required ?? []),
@@ -1088,18 +1138,18 @@ export function buildZodObject(
     // "nullish" optionalType. When optionalType is "nullable", the field must
     // be present (but may be null), so .default() would break those semantics
     // by accepting undefined input.
-    const nullable = isNullableOutput(baseType, options)
     const withOptional = applyOptionalModifier(
       baseType,
       options.optionalType,
-      nullable
+      isNullableOutput(baseType, options)
     )
     const withDefault =
       options.optionalType !== "nullable"
         ? applyDefaultModifier(
             withOptional,
             propSchema as any,
-            nullable || options.optionalType === "nullish"
+            options.optionalType === "nullish" ||
+              acceptsNullOutput(baseType, options)
           )
         : withOptional
     const finalType = isRequired ? baseType : withDefault

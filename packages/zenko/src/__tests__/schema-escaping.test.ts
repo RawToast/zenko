@@ -433,8 +433,11 @@ describe("inline specs", () => {
   })
 
   for (const [optionalType, expected] of [
-    ["optional", { name: null }],
-    ["nullish", { name: null, tags: null }],
+    ["optional", { name: null, choice: null, status: null }],
+    [
+      "nullish",
+      { name: null, tags: null, choice: null, status: null, meta: null },
+    ],
   ] as const) {
     test(`null defaults apply only where the field accepts null (${optionalType})`, async () => {
       const file = generateInline(
@@ -453,6 +456,19 @@ describe("inline specs", () => {
                 items: { type: "string", nullable: true },
                 default: null,
               },
+              choice: {
+                anyOf: [
+                  { type: "string", nullable: true },
+                  { type: "integer" },
+                ],
+                default: null,
+              },
+              status: { enum: ["on", 1, null], default: null },
+              meta: {
+                type: "object",
+                properties: { note: { type: "string", nullable: true } },
+                default: null,
+              },
             },
           },
         },
@@ -467,6 +483,28 @@ describe("inline specs", () => {
       expect(Profile?.parse({})).toEqual(expected)
     })
   }
+
+  test("renamed discriminated options keep the discriminator required", async () => {
+    const option = (value: string) => ({
+      type: "object",
+      properties: { kind: { type: "string" }, [value]: {} },
+    })
+    const file = generateInline("renamed-discriminator", {
+      string: option("text"),
+      Count: option("count"),
+      Choice: {
+        oneOf: [
+          { $ref: "#/components/schemas/string" },
+          { $ref: "#/components/schemas/Count" },
+        ],
+        discriminator: { propertyName: "kind" },
+      },
+    })
+    expect(typeErrors(file)).toEqual([])
+    const { Choice } = await load(file)
+    expect(parses(Choice, { kind: "text", text: "hello" })).toBe(true)
+    expect(parses(Choice, { text: "hello" })).toBe(false)
+  })
 
   for (const optionalType of ["nullable", "nullish"] as const) {
     test(`optional nullable fields keep one nullable layer (${optionalType})`, async () => {
