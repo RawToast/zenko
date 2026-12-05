@@ -484,23 +484,32 @@ describe("inline specs", () => {
   test("renamed discriminated options keep the discriminator required", async () => {
     const option = (value: string) => ({
       type: "object",
-      properties: { kind: { type: "string" }, [value]: {} },
+      properties: {
+        kind: { type: "string" },
+        [value]: {},
+        details: { type: "object", properties: { kind: { type: "string" } } },
+      },
     })
     const file = generateInline("renamed-discriminator", {
       string: option("text"),
-      Count: option("count"),
+      "event-count": option("count"),
       Choice: {
         oneOf: [
           { $ref: "#/components/schemas/string" },
-          { $ref: "#/components/schemas/Count" },
+          { $ref: "#/components/schemas/event-count" },
         ],
-        discriminator: { propertyName: "kind" },
+        discriminator: {
+          propertyName: "kind",
+          mapping: { text: "string", count: "event-count" },
+        },
       },
     })
     expect(typeErrors(file)).toEqual([])
     const { Choice } = await load(file)
     expect(parses(Choice, { kind: "text", text: "hello" })).toBe(true)
     expect(parses(Choice, { text: "hello" })).toBe(false)
+    expect(parses(Choice, { kind: "count", details: {} })).toBe(true)
+    expect(parses(Choice, { count: 1 })).toBe(false)
   })
 
   for (const optionalType of ["nullable", "nullish"] as const) {

@@ -1058,34 +1058,45 @@ function buildZodType(
   }
 }
 
+/**
+ * Discriminators of the unions that list the current component as an
+ * option. They apply only to the component's own properties, not to
+ * objects nested inside it.
+ */
 function getDiscriminatorRequiredProperties(
+  schema: any,
   schemaRegistry: Record<string, unknown> | undefined,
   currentSchemaName: string | undefined,
   nameMap: Map<string, string> | undefined
 ): Set<string> {
-  if (!schemaRegistry || !currentSchemaName) return new Set()
-  const isCurrent = (ref: string) => {
-    const refName = extractRefName(ref)
-    return (nameMap?.get(refName) ?? refName) === currentSchemaName
+  if (!schemaRegistry || !currentSchemaName || !schema.properties) {
+    return new Set()
   }
+  const componentName = Object.keys(schemaRegistry).find(
+    (name) => (nameMap?.get(name) ?? name) === currentSchemaName
+  )
+  const component = componentName
+    ? (schemaRegistry[componentName] as any)
+    : undefined
+  const ownParts = [component, ...(component?.allOf ?? [])]
+  if (!ownParts.some((part) => part?.properties === schema.properties)) {
+    return new Set()
+  }
+  const isCurrent = (ref: unknown) =>
+    typeof ref === "string" && extractRefName(ref) === componentName
 
   const requiredProperties = new Set<string>()
-  for (const schema of Object.values(schemaRegistry)) {
-    if (!schema || typeof schema !== "object") continue
-    const discriminatorName = (schema as any).discriminator?.propertyName
-    if (!discriminatorName || !Array.isArray((schema as any).oneOf)) continue
+  for (const union of Object.values(schemaRegistry)) {
+    if (!union || typeof union !== "object") continue
+    const discriminatorName = (union as any).discriminator?.propertyName
+    if (!discriminatorName || !Array.isArray((union as any).oneOf)) continue
 
-    const oneOfSchemas = (schema as any).oneOf as any[]
-    const matchesOneOf = oneOfSchemas.some(
-      (part) => typeof part?.$ref === "string" && isCurrent(part.$ref)
+    const matchesOneOf = ((union as any).oneOf as any[]).some((part) =>
+      isCurrent(part?.$ref)
     )
-
-    const mappingValues = Object.values(
-      (schema as any).discriminator?.mapping ?? {}
-    )
-    const matchesMapping = mappingValues.some(
-      (value) => typeof value === "string" && isCurrent(value)
-    )
+    const matchesMapping = Object.values(
+      (union as any).discriminator?.mapping ?? {}
+    ).some(isCurrent)
 
     if (matchesOneOf || matchesMapping) {
       requiredProperties.add(discriminatorName)
@@ -1118,6 +1129,7 @@ export function buildZodObject(
 ): string {
   const properties: string[] = []
   const discriminatorRequiredProperties = getDiscriminatorRequiredProperties(
+    schema,
     schemaRegistry,
     currentSchemaName,
     nameMap
