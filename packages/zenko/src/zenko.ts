@@ -1,7 +1,6 @@
 import { topologicalSort } from "./utils/topological-sort"
 import {
   buildSchemaNameMap,
-  constOnlySchemaNames,
   formatPropertyName,
   isValidJSIdentifier,
 } from "./utils/property-name"
@@ -251,12 +250,10 @@ export function generateWithMetadata(
         )
       )
       output.push("")
-      if (!constOnlySchemaNames.has(sanitizedName)) {
-        output.push(
-          `export type ${sanitizedName} = z.infer<typeof ${sanitizedName}>;`
-        )
-        output.push("")
-      }
+      output.push(
+        `export type ${sanitizedName} = z.infer<typeof ${sanitizedName}>;`
+      )
+      output.push("")
     }
   }
 
@@ -498,7 +495,7 @@ export function generateWithMetadata(
   generateResponseTypes(output, operations, spec, nameMap, schemaOptions)
 
   // Generate operation types first (needed for type annotations)
-  generateOperationTypes(output, operations, typesConfig, generatedTypes)
+  generateOperationTypes(output, operations, typesConfig)
 
   // Generate operation objects
   output.push("// Operation Objects")
@@ -511,8 +508,8 @@ export function generateWithMetadata(
     output.push(`  method: "${op.method}",`)
     output.push(`  path: paths.${camelCaseOperationId},`)
 
-    appendOperationField(output, "request", op.requestType, generatedTypes)
-    appendOperationField(output, "response", op.responseType, generatedTypes)
+    appendOperationField(output, "request", op.requestType)
+    appendOperationField(output, "response", op.responseType)
 
     if (op.requestHeaders && op.requestHeaders.length > 0) {
       output.push(`  headers: headers.${camelCaseOperationId},`)
@@ -535,7 +532,7 @@ export function generateWithMetadata(
     }
 
     if (op.errors && hasAnyErrors(op.errors)) {
-      appendErrorGroup(output, "errors", op.errors, generatedTypes)
+      appendErrorGroup(output, "errors", op.errors)
     }
 
     output.push("} as const;")
@@ -577,40 +574,25 @@ export function generate(
   return generateWithMetadata(spec, options).output
 }
 
-/**
- * A Zod value for a type name, keeping a generated schema whose binding
- * matches a type keyword, such as a component named `string`.
- */
-function valueReference(
-  typeName: string,
-  schemaBindings: ReadonlySet<string>
-): string {
-  return schemaBindings.has(typeName.trim())
-    ? typeName
-    : toZodValueReference(typeName)
-}
-
 function appendOperationField(
   buffer: string[],
   key: string,
-  value: string | undefined,
-  schemaBindings: ReadonlySet<string>
+  value?: string
 ): void {
   if (!value) return
-  buffer.push(`  ${key}: ${valueReference(value, schemaBindings)},`)
+  buffer.push(`  ${key}: ${toZodValueReference(value)},`)
 }
 
 function appendErrorGroup(
   buffer: string[],
   label: string,
-  errors: OperationErrorMap | undefined,
-  schemaBindings: ReadonlySet<string>
+  errors?: OperationErrorMap
 ): void {
   if (!errors || Object.keys(errors).length === 0) return
   buffer.push(`    ${label}: {`)
   for (const [name, typeName] of Object.entries(errors)) {
     buffer.push(
-      `      ${formatPropertyName(name)}: ${valueReference(typeName, schemaBindings)},`
+      `      ${formatPropertyName(name)}: ${toZodValueReference(typeName)},`
     )
   }
   buffer.push("    },")
@@ -768,13 +750,11 @@ function appendHelperTypesImport(
  * @param buffer - Mutable array of output lines to append the generated type declarations to
  * @param operations - Array of operations to generate operation-type exports for
  * @param config - Normalized types configuration; generation is skipped when `config.emit` is false
- * @param schemaBindings - Names of the generated component schemas
  */
 function generateOperationTypes(
   buffer: string[],
   operations: Operation[],
-  config: NormalizedTypesConfig,
-  schemaBindings: ReadonlySet<string>
+  config: NormalizedTypesConfig
 ) {
   if (!config.emit) return
 
@@ -791,9 +771,9 @@ function generateOperationTypes(
         ? `typeof headers.${camelCaseOperationId}`
         : `(typeof headers)[${formatPropertyName(camelCaseOperationId)}]`
       : "undefined"
-    const requestType = wrapTypeReference(op.requestType, schemaBindings)
-    const responseType = wrapTypeReference(op.responseType, schemaBindings)
-    const errorsType = buildOperationErrorsType(op.errors, schemaBindings)
+    const requestType = wrapTypeReference(op.requestType)
+    const responseType = wrapTypeReference(op.responseType)
+    const errorsType = buildOperationErrorsType(op.errors)
 
     // Build security type - use inline literal to avoid self-referential typeof
     const securityType = (() => {
@@ -857,23 +837,17 @@ function generateOperationMetadata(buffer: string[], operations: Operation[]) {
   buffer.push("")
 }
 
-function buildOperationErrorsType(
-  errors: OperationErrorGroup | undefined,
-  schemaBindings: ReadonlySet<string>
-): string {
+function buildOperationErrorsType(errors?: OperationErrorGroup): string {
   if (!errors || !hasAnyErrors(errors)) {
     return "OperationErrors"
   }
 
-  const errorBucket = buildErrorBucket(errors, schemaBindings)
+  const errorBucket = buildErrorBucket(errors)
 
   return `OperationErrors<${errorBucket}>`
 }
 
-function buildErrorBucket(
-  bucket: OperationErrorMap | undefined,
-  schemaBindings: ReadonlySet<string>
-): string {
+function buildErrorBucket(bucket?: OperationErrorMap): string {
   if (!bucket || Object.keys(bucket).length === 0) {
     return "unknown"
   }
@@ -881,7 +855,7 @@ function buildErrorBucket(
   const entries = Object.entries(bucket)
   const accessibleEntries = entries.map(([name, type]) => {
     const propertyKey = formatPropertyName(name)
-    const valueType = wrapErrorValueType(type, schemaBindings)
+    const valueType = wrapErrorValueType(type)
     return `${propertyKey}: ${valueType}`
   })
 
@@ -890,27 +864,22 @@ function buildErrorBucket(
 
 const IDENTIFIER_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 
-function wrapTypeReference(
-  typeName: string | undefined,
-  schemaBindings: ReadonlySet<string>
-): string {
+function wrapTypeReference(typeName?: string): string {
   if (!typeName) return "undefined"
   const normalized = typeName.trim()
   if (normalized === "undefined") return "undefined"
-  const zodType = schemaBindings.has(normalized)
-    ? undefined
-    : typeKeywordToZodType(normalized)
+  const zodType = typeKeywordToZodType(normalized)
   if (zodType) return zodType
   if (normalized.startsWith("typeof ")) return normalized
 
   const nullableMatch = normalized.match(/^(.+)\.nullable\(\)$/)
   if (nullableMatch) {
-    return `z.ZodNullable<${wrapTypeReference(nullableMatch[1], schemaBindings)}>`
+    return `z.ZodNullable<${wrapTypeReference(nullableMatch[1])}>`
   }
 
   const arrayMatch = normalized.match(/^z\.array\((.+)\)$/)
   if (arrayMatch) {
-    return `z.ZodArray<${wrapTypeReference(arrayMatch[1], schemaBindings)}>`
+    return `z.ZodArray<${wrapTypeReference(arrayMatch[1])}>`
   }
 
   if (IDENTIFIER_PATTERN.test(normalized)) {
@@ -920,27 +889,22 @@ function wrapTypeReference(
   return normalized
 }
 
-function wrapErrorValueType(
-  typeName: string | undefined,
-  schemaBindings: ReadonlySet<string>
-): string {
+function wrapErrorValueType(typeName?: string): string {
   if (!typeName) return "unknown"
   const normalized = typeName.trim()
   if (normalized === "undefined") return "undefined"
-  const zodType = schemaBindings.has(normalized)
-    ? undefined
-    : typeKeywordToZodType(normalized)
+  const zodType = typeKeywordToZodType(normalized)
   if (zodType) return zodType
   if (normalized.startsWith("typeof ")) return normalized
 
   const nullableMatch = normalized.match(/^(.+)\.nullable\(\)$/)
   if (nullableMatch) {
-    return `z.ZodNullable<${wrapErrorValueType(nullableMatch[1], schemaBindings)}>`
+    return `z.ZodNullable<${wrapErrorValueType(nullableMatch[1])}>`
   }
 
   const arrayMatch = normalized.match(/^z\.array\((.+)\)$/)
   if (arrayMatch) {
-    return `z.ZodArray<${wrapErrorValueType(arrayMatch[1], schemaBindings)}>`
+    return `z.ZodArray<${wrapErrorValueType(arrayMatch[1])}>`
   }
 
   if (IDENTIFIER_PATTERN.test(normalized)) {

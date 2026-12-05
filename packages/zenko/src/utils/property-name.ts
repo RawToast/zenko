@@ -94,11 +94,9 @@ export function formatPropertyName(name: string): string {
   return isValidJSIdentifier(name) ? name : JSON.stringify(name)
 }
 
-/**
- * Names TypeScript accepts for a `const` but not for a `type` alias. These
- * schemas keep their name, as on 0.2.1, and get no type alias export.
- */
-export const constOnlySchemaNames: ReadonlySet<string> = new Set([
+// Names TypeScript rejects as a `const` in a module or as a `type` alias,
+// plus `z`, which would shadow the zod import.
+const reservedSchemaNames = new Set([
   "any",
   "as",
   "bigint",
@@ -110,11 +108,6 @@ export const constOnlySchemaNames: ReadonlySet<string> = new Set([
   "symbol",
   "undefined",
   "unknown",
-])
-
-// Names TypeScript rejects as a `const` in a module, plus `z`, which would
-// shadow the zod import.
-const reservedSchemaNames = new Set([
   "arguments",
   "await",
   "break",

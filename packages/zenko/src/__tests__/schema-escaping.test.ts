@@ -239,7 +239,7 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
     const generated = await load(file)
     expect(parses(generated["__default"], { x: "a" })).toBe(true)
     expect(parses(generated["_default"], 7)).toBe(true)
-    expect(parses(generated["string"], "a")).toBe(true)
+    expect(parses(generated["_string"], "a")).toBe(true)
     expect(parses(generated["report1Day"], "a")).toBe(true)
     expect(parses(generated["async"], "a")).toBe(true)
     expect(parses(generated["int"], 1)).toBe(true)
@@ -429,6 +429,42 @@ describe("inline specs", () => {
     expect(draft).toBe("Unknown:draft")
   })
 
+  for (const [optionalType, expected] of [
+    ["optional", { name: null }],
+    ["nullish", { name: null, tags: null }],
+  ] as const) {
+    test(`null defaults apply only where the field accepts null (${optionalType})`, async () => {
+      const file = generateInline(
+        `null-defaults-${optionalType}`,
+        {
+          Nickname: { type: "string", nullable: true },
+          Profile: {
+            type: "object",
+            properties: {
+              name: {
+                allOf: [{ $ref: "#/components/schemas/Nickname" }],
+                default: null,
+              },
+              tags: {
+                type: "array",
+                items: { type: "string", nullable: true },
+                default: null,
+              },
+            },
+          },
+        },
+        "3.0.3",
+        { types: { optionalType } }
+      )
+      expect(typeErrors(file)).toEqual([])
+      const { Profile } = (await load(file)) as unknown as Record<
+        string,
+        { parse: (value: unknown) => unknown }
+      >
+      expect(Profile?.parse({})).toEqual(expected)
+    })
+  }
+
   for (const optionalType of ["nullable", "nullish"] as const) {
     test(`optional nullable fields keep one nullable layer (${optionalType})`, async () => {
       const file = generateInline(
@@ -467,6 +503,7 @@ describe("inline specs", () => {
               status: { $ref: "#/components/schemas/Status" },
               shipping: { $ref: "#/components/schemas/ShippingAddress" },
               plain: { type: "string" },
+              label: { type: ["string", "null"], nullable: true },
             },
           },
         },
@@ -486,7 +523,8 @@ describe("inline specs", () => {
           `export const inlineComposition: string = Profile.shape.inlineComposition${unwrap}.min(2).parse("ok");\n` +
           `export const known: readonly string[] = Profile.shape.status${unwrap}.options[0].options;\n` +
           `export const shipping: Profile["shipping"] = Profile.shape.shipping.parse(null);\n` +
-          `export const plain: string | null | undefined = Profile.shape.plain.parse(null);\n`
+          `export const plain: string | null | undefined = Profile.shape.plain.parse(null);\n` +
+          `export const label: string = Profile.shape.label${unwrap}.options[0].min(2).parse("ok");\n`
       )
       expect(typeErrors(file)).toEqual([])
       const generated = (await load(file)) as unknown as Record<string, unknown>
@@ -498,6 +536,7 @@ describe("inline specs", () => {
       expect(generated["composition"]).toBe("ok")
       expect(generated["inlineComposition"]).toBe("ok")
       expect(generated["known"]).toEqual(["ready", "null"])
+      expect(generated["label"]).toBe("ok")
       expect(generated["shipping"]).toBe(null)
     })
   }
@@ -659,61 +698,95 @@ describe("nullable resolution", () => {
   })
 })
 
-describe("names TypeScript accepts only as values", () => {
+describe("names TypeScript rejects as type aliases", () => {
   const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
-  const namedSpec = (schemas: Record<string, unknown>) =>
-    ({
+  const response = (content: Record<string, unknown>) => ({
+    description: "ok",
+    content,
+  })
+
+  test("are prefixed, with open enum options", async () => {
+    const file = generateInline(
+      "value-names",
+      { as: { type: "string", enum: ["ready"] } },
+      "3.0.3",
+      { openEnums: ["_as"] }
+    )
+    expect(typeErrors(file)).toEqual([])
+    const generated = (await load(file)) as unknown as Record<
+      string,
+      Parser & { parse: (value: unknown) => unknown }
+    >
+    expect(generated["_as"]?.parse("future")).toBe("Unknown:future")
+  })
+
+  test("do not shadow type keywords in operations", async () => {
+    const file = path.join(tempDir, "keyword-names.ts")
+    const keywordSpec = {
       openapi: "3.0.3",
-      info: { title: "names", version: "1.0.0" },
+      info: { title: "keywords", version: "1.0.0" },
       paths: {
-        "/value": {
+        "/refs": {
           get: {
-            operationId: "_as",
+            operationId: "getRefs",
             responses: {
-              "200": {
-                description: "ok",
-                content: { "application/json": { schema: ref("as") } },
-              },
+              "200": response({
+                "application/json": { schema: ref("string") },
+              }),
+              "400": response({
+                "application/json": { schema: ref("undefined") },
+              }),
+            },
+          },
+        },
+        "/text": {
+          get: {
+            operationId: "getText",
+            responses: {
+              "200": response({ "text/plain": {} }),
+              "400": response({ "text/plain": {} }),
+              "404": { description: "missing" },
             },
           },
         },
       },
-      components: { schemas },
-    }) as unknown as OpenAPISpec
-
-  test("keep their 0.2.1 export and named options", async () => {
-    const file = path.join(tempDir, "value-names.ts")
-    const code = generate(
-      namedSpec({
-        as: { type: "string", enum: ["ready"] },
-        _asKnown: { type: "integer" },
-      }),
-      { openEnums: ["as"], types: { helpers: "inline" } }
+      components: {
+        schemas: {
+          string: { type: "integer" },
+          undefined: { type: "integer" },
+        },
+      },
+    } as unknown as OpenAPISpec
+    fs.writeFileSync(
+      file,
+      generate(keywordSpec, { types: { helpers: "inline" } }) +
+        `
+const checks: [z.ZodNumber, z.ZodNumber, z.ZodString, z.ZodString, undefined] = [
+  getRefs.response!,
+  getRefs.errors!.badRequest,
+  getText.response!,
+  getText.errors!.badRequest,
+  getText.errors!.notFound,
+];
+void checks;
+`
     )
-    fs.writeFileSync(file, code)
     expect(typeErrors(file)).toEqual([])
-    const generated = (await load(file)) as unknown as Record<
+    const { getRefs, getText } = (await load(file)) as unknown as Record<
       string,
-      Parser & { parse: (value: unknown) => unknown; path: () => string }
+      { response: Parser; errors: Record<string, Parser | undefined> }
     >
-    expect(generated["as"]?.parse("future")).toBe("Unknown:future")
-    expect(parses(generated["_asKnown"], 1)).toBe(true)
-    expect(generated["_as"]?.path()).toBe("/value")
+    expect(parses(getRefs?.response, 1)).toBe(true)
+    expect(parses(getRefs?.errors["badRequest"], 1)).toBe(true)
+    expect(parses(getText?.response, "hello")).toBe(true)
+    expect(parses(getText?.errors["badRequest"], "hello")).toBe(true)
+    expect(getText?.errors["notFound"]).toBeUndefined()
   })
 
   test("drop characters toCamelCase removes", async () => {
     const file = generateInline("unicode-name", { Café: { type: "string" } })
     expect(typeErrors(file)).toEqual([])
     expect(parses((await load(file))["Caf"], "ok")).toBe(true)
-  })
-
-  test("keep the name 0.2.1 derived from the component key", async () => {
-    const file = generateInline("value-name-suffix", {
-      "as-": { type: "string" },
-    })
-    expect(typeErrors(file)).toEqual([])
-    const generated = await load(file)
-    expect(parses(generated["as"], "ok")).toBe(true)
   })
 })
 

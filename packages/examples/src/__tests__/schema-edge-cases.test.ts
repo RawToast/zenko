@@ -3,6 +3,7 @@ import { describe, expect, it } from "bun:test"
 import {
   __default,
   _default,
+  _string,
   async,
   ChainC,
   getCount,
@@ -24,6 +25,7 @@ describe("schema edge cases spec", () => {
     expect(LegacyStatus.safeParse("a").success).toBe(true)
     expect(_default.safeParse(7).success).toBe(true)
     expect(__default.safeParse({ x: "a" }).success).toBe(true)
+    expect(_string.safeParse("a").success).toBe(true)
   })
 
   it("validates discriminated unions with nullable options", () => {

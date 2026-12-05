@@ -964,7 +964,7 @@ function buildZodType(
     }
     const unionParts = schema.type.map((memberType: string) =>
       getZodTypeFromSchema(
-        { ...schema, type: memberType },
+        { ...schema, type: memberType, nullable: false },
         options,
         nameMap,
         schemaRegistry,
@@ -1094,14 +1094,19 @@ export function buildZodObject(
     // "nullish" optionalType. When optionalType is "nullable", the field must
     // be present (but may be null), so .default() would break those semantics
     // by accepting undefined input.
+    const nullable = isNullableOutput(baseType, options)
     const withOptional = applyOptionalModifier(
       baseType,
       options.optionalType,
-      isNullableOutput(baseType, options)
+      nullable
     )
     const withDefault =
       options.optionalType !== "nullable"
-        ? applyDefaultModifier(withOptional, propSchema as any)
+        ? applyDefaultModifier(
+            withOptional,
+            propSchema as any,
+            nullable || options.optionalType === "nullish"
+          )
         : withOptional
     const finalType = isRequired ? baseType : withDefault
     properties.push(`  ${formatPropertyName(propName)}: ${finalType},`)
@@ -1214,17 +1219,19 @@ export function buildString(
  *
  * @param zodType - The Zod type expression to modify (as a string)
  * @param schema - The OpenAPI schema object that may contain a `default` value
+ * @param nullable - Whether `zodType` accepts null
  * @returns The original `zodType` with `.default(<value>)` appended if `schema.default` is defined and valid, otherwise the unmodified `zodType`
  */
-function applyDefaultModifier(zodType: string, schema: any): string {
+function applyDefaultModifier(
+  zodType: string,
+  schema: any,
+  nullable: boolean
+): string {
   if (!schema || schema.default === undefined) return zodType
 
-  // Don't apply null default if the Zod type doesn't accept null values
-  // A Zod type accepts null if it has .nullable() or .nullish() applied
   if (schema.default === null) {
     const acceptsNull =
-      zodType.includes(".nullable()") ||
-      zodType.includes(".nullish()") ||
+      nullable ||
       schema.type === "null" ||
       (Array.isArray(schema.type) && schema.type.includes("null"))
     if (!acceptsNull) {
