@@ -854,14 +854,8 @@ function buildZodType(
 
   if (Array.isArray(schema.enum)) {
     if (schema.enum.length === 1) {
-      // Zod 4 reads an array of primitives as one literal per item.
-      const [member] = schema.enum
-      const literal =
-        isPrimitiveConstValue(member) ||
-        (Array.isArray(member) && member.every(isPrimitiveConstValue))
-          ? member
-          : legacyEnumString(member)
-      return `z.literal(${JSON.stringify(literal)})`
+      const [member] = enumMembers(schema.enum)
+      return `z.literal(${JSON.stringify(member)})`
     }
     return buildEnum(schema.enum)
   }

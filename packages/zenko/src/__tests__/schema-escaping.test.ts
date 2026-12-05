@@ -386,8 +386,11 @@ describe("inline specs", () => {
     const { Wrapper } = await load(file)
     expect(parses(Wrapper, { mode: "[object Object]", level: 1 })).toBe(true)
     expect(parses(Wrapper, { level: "1" })).toBe(false)
+    expect(
+      parses(Wrapper, { mode: "[object Object]", scope: "read,write" })
+    ).toBe(true)
     expect(parses(Wrapper, { mode: "[object Object]", scope: "write" })).toBe(
-      true
+      false
     )
     expect(
       parses(Wrapper, { mode: "[object Object]", limit: "[object Object]" })
