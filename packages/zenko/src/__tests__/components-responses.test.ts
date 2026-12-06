@@ -155,3 +155,20 @@ test("stop at a cycle of shared responses", () => {
 
   expect(generate(cyclic)).toContain("notFound: undefined")
 })
+
+test("name an inline error type around an existing schema name", async () => {
+  const clashing: OpenAPISpec = {
+    ...inlineErrorSpec,
+    components: {
+      ...inlineErrorSpec.components,
+      schemas: { GetThingNotFound: { type: "string" } },
+    },
+  }
+  const mod = await generateAndLoad("inline-clash", undefined, clashing)
+  const getThing = mod.getThing as GeneratedOperation
+
+  expect(getThing.errors?.notFound?.safeParse({ message: "x" }).success).toBe(
+    true
+  )
+  expect((mod.GetThingNotFound as Parser).safeParse("x").success).toBe(true)
+})

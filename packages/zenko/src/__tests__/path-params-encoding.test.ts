@@ -99,3 +99,35 @@ describe("generated path functions", () => {
     expect(paths.getItem!({ itemId: "abc-123_~." })).toBe("/items/abc-123_~.")
   })
 })
+
+const reservedNamesSpec: OpenAPISpec = {
+  openapi: "3.1.0",
+  info: { title: "Reserved names", version: "1.0.0" },
+  paths: {
+    "/reserved/{encodePathParam}": {
+      get: {
+        operationId: "getReserved",
+        parameters: [
+          {
+            name: "encodePathParam",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+          { name: "params", in: "query", schema: { type: "string" } },
+        ],
+        responses: { "204": { description: "No content" } },
+      },
+    },
+  },
+}
+
+test("parameters may use the names of generated locals", async () => {
+  const file = path.join(tempDir, "reserved.ts")
+  fs.writeFileSync(file, generate(reservedNamesSpec))
+  const { paths } = (await import(file)) as { paths: PathFns }
+
+  expect(paths.getReserved!({ encodePathParam: "a/b", params: "x" })).toBe(
+    "/reserved/a%2Fb?params=x"
+  )
+})
