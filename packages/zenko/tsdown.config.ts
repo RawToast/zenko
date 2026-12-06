@@ -41,12 +41,8 @@ export default defineConfig({
   // Minify output for smaller bundles
   minify: true,
 
-  // Custom output extensions - use .cjs for CommonJS to avoid module conflicts
-  outExtension({ format }) {
-    return {
-      js: format === "esm" ? ".mjs" : ".cjs",
-    }
-  },
+  // Match package exports: .mjs/.d.mts for ESM and .cjs/.d.cts for CommonJS.
+  fixedExtension: true,
   deps: {
     neverBundle: ["fs"],
   },
