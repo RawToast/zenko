@@ -119,11 +119,18 @@ export function inlineResponseRefs(spec: OpenAPISpec): OpenAPISpec {
   if (!definitions) return spec
 
   const resolveResponse = (response: unknown) => {
-    const ref = (response as { $ref?: unknown } | undefined)?.$ref
-    if (typeof ref !== "string" || !ref.startsWith(RESPONSES_REF_PREFIX)) {
-      return response
+    const seen = new Set<string>()
+    let current = response
+    for (;;) {
+      const ref = (current as { $ref?: unknown } | undefined)?.$ref
+      if (typeof ref !== "string" || !ref.startsWith(RESPONSES_REF_PREFIX)) {
+        return current
+      }
+      const target = definitions[ref.slice(RESPONSES_REF_PREFIX.length)]
+      if (target === undefined || seen.has(ref)) return current
+      seen.add(ref)
+      current = target
     }
-    return definitions[ref.slice(RESPONSES_REF_PREFIX.length)] ?? response
   }
 
   const resolveOperation = (operation: unknown) => {
