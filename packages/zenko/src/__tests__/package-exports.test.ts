@@ -1,5 +1,11 @@
 import { execFileSync } from "node:child_process"
-import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs"
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs"
 import { join, resolve } from "node:path"
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
@@ -55,14 +61,21 @@ describe("built package exports", () => {
             const assert = ${load}("node:assert/strict")
             const main = ${load}("zenko")
             const treaty = ${load}("zenko/treaty")
+            const treatyGenerator = ${load}("zenko/treaty-generator")
             ${load}("zenko/types")
             assert.equal(typeof main.generate, "function")
             for (const name of [
-              "createTreatyClient", "generateTreatyModule",
-              "generateTreatyModuleFromMetadata", "unwrap", "orThrow",
+              "createTreatyClient", "unwrap", "orThrow",
             ]) {
               assert.equal(Object.hasOwn(main, name), false)
               assert.equal(typeof treaty[name], "function")
+            }
+            for (const name of [
+              "generateTreatyModule", "generateTreatyModuleFromMetadata",
+            ]) {
+              assert.equal(Object.hasOwn(main, name), false)
+              assert.equal(Object.hasOwn(treaty, name), false)
+              assert.equal(typeof treatyGenerator[name], "function")
             }
             assert.equal(treaty.orThrow, treaty.unwrap)
             const response = new Response("ok")
@@ -76,6 +89,13 @@ describe("built package exports", () => {
       )
     })
   }
+
+  test("zenko/treaty does not import Node builtins", () => {
+    for (const file of ["dist/treaty.mjs", "dist/treaty.cjs"]) {
+      const source = readFileSync(join(fixture, file), "utf8")
+      expect(source, file).not.toContain("node:url")
+    }
+  })
 
   test("Node runs the published CLI entry point", () => {
     const output = execFileSync("node", [packageJson.bin.zenko, "--help"], {

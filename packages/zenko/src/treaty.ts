@@ -19,10 +19,6 @@ export type {
   TreatyUnexpectedError,
   TreatyUnexpectedSubtype,
 } from "./treaty-types"
-export {
-  generateTreatyModule,
-  generateTreatyModuleFromMetadata,
-} from "./treaty-generator"
 export { unwrap }
 /** @experimental */
 export const orThrow = unwrap

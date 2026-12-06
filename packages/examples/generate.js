@@ -13,7 +13,7 @@ import {
   fireblocksV2YamlPath,
 } from "@zenko/specs"
 import { generate } from "zenko"
-import { generateTreatyModule } from "zenko/treaty"
+import { generateTreatyModule } from "zenko/treaty-generator"
 
 const specInputPaths = {
   "auth-api.yaml": authApiYamlPath,

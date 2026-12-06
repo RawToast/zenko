@@ -8,7 +8,7 @@ This document describes the **operation-first** surface (`client.someOperation(.
 
 ## Imports
 
-Runtime, generator functions, and types live in the `zenko/treaty` entry:
+Runtime and types live in the `zenko/treaty` entry. Node-only generator functions live in `zenko/treaty-generator`:
 
 ```ts
 import {

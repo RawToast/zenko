@@ -64,6 +64,15 @@
       "bun": "./dist/treaty.mjs",
       "import": "./dist/treaty.mjs",
       "require": "./dist/treaty.cjs"
+    },
+    "./treaty-generator": {
+      "types": {
+        "import": "./dist/treaty-generator.d.mts",
+        "require": "./dist/treaty-generator.d.cts"
+      },
+      "bun": "./dist/treaty-generator.mjs",
+      "import": "./dist/treaty-generator.mjs",
+      "require": "./dist/treaty-generator.cjs"
     }
   },
   "publishConfig": {
