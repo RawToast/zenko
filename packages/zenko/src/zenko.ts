@@ -12,6 +12,7 @@ import {
 import { analyzeZenkoUsage, generateZenkoImport } from "./utils/tree-shaking"
 import { collectReferencedSchemas } from "./utils/collect-referenced-schemas"
 import { normalizeSpecForSchemaVersion } from "./utils/normalize-oas2"
+import { inlineResponseRefs } from "./utils/schema-utils"
 import {
   type SchemaOptions,
   generateZodSchema,
@@ -49,6 +50,7 @@ export type OpenAPISpec = {
   components?: {
     schemas?: Record<string, unknown>
     parameters?: Record<string, unknown>
+    responses?: Record<string, unknown>
     securitySchemes?: Record<string, unknown>
   }
 }
@@ -197,7 +199,7 @@ export function generateWithMetadata(
     nullAcceptingSchemas: new Set(),
   }
 
-  spec = normalizeSpecForSchemaVersion(spec, schemaVersion)
+  spec = inlineResponseRefs(normalizeSpecForSchemaVersion(spec, schemaVersion))
 
   output.push('import { z } from "zod";')
 
@@ -260,6 +262,17 @@ export function generateWithMetadata(
 
   // Generate path functions
   output.push("// Path Functions")
+  if (operations.some((op) => op.pathParams.length > 0)) {
+    output.push("const encodePathParam = (value: string) => {")
+    output.push('  if (value === "." || value === "..") {')
+    output.push(
+      '    throw new globalThis.Error(`Invalid path parameter value: "${value}"`)'
+    )
+    output.push("  }")
+    output.push("  return encodeURIComponent(value)")
+    output.push("}")
+    output.push("")
+  }
   output.push("export const paths = {")
 
   for (const op of operations) {
@@ -275,31 +288,23 @@ export function generateWithMetadata(
       continue
     }
 
-    const alias = (n: string) => {
-      if (isValidJSIdentifier(n)) return n
-      let aliased = toCamelCase(n)
-      // If still not valid (e.g., starts with number), prefix with underscore
-      if (!isValidJSIdentifier(aliased)) {
-        aliased = `_${aliased}`
-      }
-      return aliased
-    }
+    const locals = allocateLocalNames([
+      ...op.pathParams.map((param) => param.name),
+      ...op.queryParams.map((param) => param.name),
+    ])
+    const localName = (name: string) => locals.get(name)!
+    const destructure = (name: string) =>
+      localName(name) === name
+        ? name
+        : `${formatPropertyName(name)}: ${localName(name)}`
     const destructPieces: string[] = []
     const typePieces: string[] = []
     for (const param of op.pathParams) {
-      destructPieces.push(
-        isValidJSIdentifier(param.name)
-          ? param.name
-          : `${formatPropertyName(param.name)}: ${alias(param.name)}`
-      )
+      destructPieces.push(destructure(param.name))
       typePieces.push(`${formatPropertyName(param.name)}: string`)
     }
     for (const param of op.queryParams) {
-      destructPieces.push(
-        isValidJSIdentifier(param.name)
-          ? param.name
-          : `${formatPropertyName(param.name)}: ${alias(param.name)}`
-      )
+      destructPieces.push(destructure(param.name))
       typePieces.push(
         `${formatPropertyName(param.name)}${param.required ? "" : "?"}: ${mapQueryType(param)}`
       )
@@ -317,7 +322,7 @@ export function generateWithMetadata(
 
     const pathWithParams = op.path.replace(
       /{([^}]+)}/g,
-      (_m, n) => `\${${alias(n)}}`
+      (_m, n) => `\${encodePathParam(${localName(n)})}`
     )
 
     if (!hasQueryParams) {
@@ -333,9 +338,7 @@ export function generateWithMetadata(
 
     output.push("    const params = new URLSearchParams()")
     for (const param of op.queryParams) {
-      const accessor = isValidJSIdentifier(param.name)
-        ? param.name
-        : alias(toCamelCase(param.name))
+      const accessor = localName(param.name)
       const schema = param.schema ?? {}
 
       if (schema?.type === "array") {
@@ -961,6 +964,31 @@ function mapQuerySchemaType(schema: any): string {
     default:
       return "string"
   }
+}
+
+const generatedPathLocals = new Set([
+  "encodePathParam",
+  "params",
+  "value",
+  "_searchParams",
+])
+
+/**
+ * Picks a distinct local variable for each parameter of a generated path
+ * function, avoiding the function's own locals.
+ */
+function allocateLocalNames(names: string[]): Map<string, string> {
+  const used = new Set(generatedPathLocals)
+  const locals = new Map<string, string>()
+  for (const name of names) {
+    if (locals.has(name)) continue
+    let local = isValidJSIdentifier(name) ? name : toCamelCase(name)
+    if (!isValidJSIdentifier(local)) local = `_${local}`
+    while (used.has(local)) local = `_${local}`
+    used.add(local)
+    locals.set(name, local)
+  }
+  return locals
 }
 
 function convertQueryParamValue(schema: any, accessor: string): string {

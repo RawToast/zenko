@@ -38,8 +38,15 @@ export const CreateSomethingErrorResponse = z.object({
 export type CreateSomethingErrorResponse = z.infer<typeof CreateSomethingErrorResponse>;
 
 // Path Functions
+const encodePathParam = (value: string) => {
+  if (value === "." || value === "..") {
+    throw new globalThis.Error(\`Invalid path parameter value: "\${value}"\`)
+  }
+  return encodeURIComponent(value)
+}
+
 export const paths = {
-  createSomething: ({ someId }: { someId: string }) => \`/my-service/\${someId}/create\`,
+  createSomething: ({ someId }: { someId: string }) => \`/my-service/\${encodePathParam(someId)}/create\`,
 } as const;
 
 // Header Schemas
@@ -123,8 +130,15 @@ export const CreateSomethingErrorResponse = z.object({
 export type CreateSomethingErrorResponse = z.infer<typeof CreateSomethingErrorResponse>;
 
 // Path Functions
+const encodePathParam = (value: string) => {
+  if (value === "." || value === "..") {
+    throw new globalThis.Error(\`Invalid path parameter value: "\${value}"\`)
+  }
+  return encodeURIComponent(value)
+}
+
 export const paths = {
-  createSomething: ({ someId }: { someId: string }) => \`/my-service/\${someId}/create\`,
+  createSomething: ({ someId }: { someId: string }) => \`/my-service/\${encodePathParam(someId)}/create\`,
 } as const;
 
 // Header Schemas
@@ -214,8 +228,15 @@ export const CreateSomethingErrorResponse = z.object({
 export type CreateSomethingErrorResponse = z.infer<typeof CreateSomethingErrorResponse>;
 
 // Path Functions
+const encodePathParam = (value: string) => {
+  if (value === "." || value === "..") {
+    throw new globalThis.Error(\`Invalid path parameter value: "\${value}"\`)
+  }
+  return encodeURIComponent(value)
+}
+
 export const paths = {
-  createSomething: ({ someId }: { someId: string }) => \`/my-service/\${someId}/create\`,
+  createSomething: ({ someId }: { someId: string }) => \`/my-service/\${encodePathParam(someId)}/create\`,
 } as const;
 
 // Header Schemas

@@ -19,6 +19,13 @@ export const Report = z.object({
 export type Report = z.infer<typeof Report>;
 
 // Path Functions
+const encodePathParam = (value: string) => {
+  if (value === "." || value === "..") {
+    throw new globalThis.Error(\`Invalid path parameter value: "\${value}"\`)
+  }
+  return encodeURIComponent(value)
+}
+
 export const paths = {
   exportUsersCsv: ({ format }: { format?: string } = {}) => {
     const params = new URLSearchParams()
@@ -29,15 +36,15 @@ export const paths = {
     return \`/export/users\${_searchParams ? \`?\${_searchParams}\` : ""}\`
   },
   exportDataXml: () => "/export/data",
-  downloadFile: ({ fileId }: { fileId: string }) => \`/download/\${fileId}\`,
-  getDocumentPdf: ({ documentId }: { documentId: string }) => \`/documents/\${documentId}/pdf\`,
+  downloadFile: ({ fileId }: { fileId: string }) => \`/download/\${encodePathParam(fileId)}\`,
+  getDocumentPdf: ({ documentId }: { documentId: string }) => \`/documents/\${encodePathParam(documentId)}/pdf\`,
   getImage: ({ imageId, size }: { imageId: string, size?: string }) => {
     const params = new URLSearchParams()
     if (size !== undefined) {
       params.set("size", String(size))
     }
     const _searchParams = params.toString()
-    return \`/images/\${imageId}\${_searchParams ? \`?\${_searchParams}\` : ""}\`
+    return \`/images/\${encodePathParam(imageId)}\${_searchParams ? \`?\${_searchParams}\` : ""}\`
   },
   getLogs: ({ lines, level }: { lines?: number, level?: string } = {}) => {
     const params = new URLSearchParams()
@@ -57,11 +64,11 @@ export const paths = {
       params.set("format", String(format))
     }
     const _searchParams = params.toString()
-    return \`/reports/\${reportId}\${_searchParams ? \`?\${_searchParams}\` : ""}\`
+    return \`/reports/\${encodePathParam(reportId)}\${_searchParams ? \`?\${_searchParams}\` : ""}\`
   },
   getHealthText: () => "/api/health",
-  downloadArchive: ({ archiveId }: { archiveId: string }) => \`/download/zip/\${archiveId}\`,
-  getMarkdownDoc: ({ docId }: { docId: string }) => \`/markdown/\${docId}\`,
+  downloadArchive: ({ archiveId }: { archiveId: string }) => \`/download/zip/\${encodePathParam(archiveId)}\`,
+  getMarkdownDoc: ({ docId }: { docId: string }) => \`/markdown/\${encodePathParam(docId)}\`,
   getRssFeed: () => "/feed",
 } as const;
 

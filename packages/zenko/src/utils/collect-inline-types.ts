@@ -131,6 +131,11 @@ export function collectInlineResponseTypes(
         }
       }
     }
+    for (const [typeName, schema] of Object.entries(
+      op.inlineErrorTypes ?? {}
+    )) {
+      responseTypesToGenerate.set(typeName, schema)
+    }
   }
 
   return responseTypesToGenerate

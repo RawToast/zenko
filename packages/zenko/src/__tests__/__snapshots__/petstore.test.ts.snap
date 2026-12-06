@@ -26,6 +26,13 @@ export const Error = z.object({
 export type Error = z.infer<typeof Error>;
 
 // Path Functions
+const encodePathParam = (value: string) => {
+  if (value === "." || value === "..") {
+    throw new globalThis.Error(\`Invalid path parameter value: "\${value}"\`)
+  }
+  return encodeURIComponent(value)
+}
+
 export const paths = {
   listPets: ({ limit }: { limit?: number } = {}) => {
     const params = new URLSearchParams()
@@ -36,7 +43,7 @@ export const paths = {
     return \`/pets\${_searchParams ? \`?\${_searchParams}\` : ""}\`
   },
   createPets: () => "/pets",
-  showPetById: ({ petId }: { petId: string }) => \`/pets/\${petId}\`,
+  showPetById: ({ petId }: { petId: string }) => \`/pets/\${encodePathParam(petId)}\`,
 } as const;
 
 // Header Schemas
@@ -164,6 +171,13 @@ export const Error = z.object({
 export type Error = z.infer<typeof Error>;
 
 // Path Functions
+const encodePathParam = (value: string) => {
+  if (value === "." || value === "..") {
+    throw new globalThis.Error(\`Invalid path parameter value: "\${value}"\`)
+  }
+  return encodeURIComponent(value)
+}
+
 export const paths = {
   listPets: ({ limit }: { limit?: number } = {}) => {
     const params = new URLSearchParams()
@@ -174,7 +188,7 @@ export const paths = {
     return \`/pets\${_searchParams ? \`?\${_searchParams}\` : ""}\`
   },
   createPets: () => "/pets",
-  showPetById: ({ petId }: { petId: string }) => \`/pets/\${petId}\`,
+  showPetById: ({ petId }: { petId: string }) => \`/pets/\${encodePathParam(petId)}\`,
 } as const;
 
 // Header Schemas

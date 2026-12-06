@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, mock } from "bun:test"
-import { TreatyErrorResult, TreatySuccess } from "zenko/treaty"
+import { TreatySuccess } from "zenko/treaty"
 import { createClient } from "~/schema/train-travel.treaty.gen"
 
 describe("TrainTravel treaty client (fetch)", () => {
@@ -85,7 +85,7 @@ describe("TrainTravel treaty client (fetch)", () => {
 
   it("returns an error envelope for non-OK responses", async () => {
     const fetchMock = setupFetchMock()
-    const errorBody = { message: "Too many requests" }
+    const errorBody = { title: "Too Many Requests", status: 429 }
 
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify(errorBody), {
@@ -100,11 +100,11 @@ describe("TrainTravel treaty client (fetch)", () => {
     const result = await client.getStations()
 
     expect(result.kind).toBe("error")
+    if (result.kind !== "error" || result.specStatus !== 429) return
 
-    const http = result as TreatyErrorResult<number, typeof errorBody>
-
-    expect(http.error).toEqual(errorBody)
-    expect(http.status).toBe(429)
+    expect(result.error).toEqual(errorBody)
+    expect(result.error.title).toBe("Too Many Requests")
+    expect(result.status).toBe(429)
   })
 })
 

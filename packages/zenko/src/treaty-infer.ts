@@ -51,8 +51,8 @@ type SuccessData<Op extends AnyOperationDefinition> =
     : unknown
 
 type ErrorsRecord<Op extends AnyOperationDefinition> =
-  Op["errors"] extends Record<string, z.ZodType>
-    ? Op["errors"]
+  NonNullable<Op["errors"]> extends Record<string, unknown>
+    ? NonNullable<Op["errors"]>
     : Record<string, never>
 
 /** Per-operation entry in generated `operationMetadata`. */

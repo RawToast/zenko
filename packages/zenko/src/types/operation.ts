@@ -47,5 +47,7 @@ export type Operation = {
   errorStatusKeys?: Record<string, string>
   requestHeaders?: RequestHeader[]
   errors?: OperationErrorGroup
+  /** Inline error schemas by the type name the operation references. */
+  inlineErrorTypes?: Record<string, unknown>
   security?: SecurityRequirement[]
 }
