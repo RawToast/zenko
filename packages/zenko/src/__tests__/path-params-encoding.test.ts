@@ -131,3 +131,45 @@ test("parameters may use the names of generated locals", async () => {
     "/reserved/a%2Fb?params=x"
   )
 })
+
+test("parameters whose local names would clash get distinct names", async () => {
+  const file = path.join(tempDir, "clash.ts")
+  fs.writeFileSync(
+    file,
+    generate({
+      openapi: "3.1.0",
+      info: { title: "Clash", version: "1.0.0" },
+      paths: {
+        "/pair/{encodePathParam}/{_encodePathParam}": {
+          get: {
+            operationId: "getPair",
+            parameters: [
+              ...["encodePathParam", "_encodePathParam"].map((name) => ({
+                name,
+                in: "path",
+                required: true,
+                schema: { type: "string" },
+              })),
+              ...["item-id", "itemId"].map((name) => ({
+                name,
+                in: "query",
+                schema: { type: "string" },
+              })),
+            ],
+            responses: { "204": { description: "No content" } },
+          },
+        },
+      },
+    })
+  )
+  const { paths } = (await import(file)) as { paths: PathFns }
+
+  expect(
+    paths.getPair!({
+      encodePathParam: "one",
+      _encodePathParam: "two",
+      "item-id": "a",
+      itemId: "b",
+    })
+  ).toBe("/pair/one/two?item-id=a&itemId=b")
+})
