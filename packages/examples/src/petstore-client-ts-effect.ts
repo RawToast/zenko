@@ -1,7 +1,7 @@
-import { HttpClient, HttpClientRequest } from "@effect/platform"
-import type { HttpClientError } from "@effect/platform/HttpClientError"
-import type { HttpBodyError } from "@effect/platform/HttpBody"
-import type { HttpMethod } from "@effect/platform/HttpMethod"
+import { HttpClient, HttpClientRequest } from "effect/http"
+import type { HttpClientError } from "effect/http/HttpClientError"
+import type { HttpBodyError } from "effect/http/HttpBody"
+import type { HttpMethod } from "effect/http/HttpMethod"
 import { Effect } from "effect"
 import { paths, Pet, Pets, Error as ErrorSchema } from "./schema/petstore.gen"
 
