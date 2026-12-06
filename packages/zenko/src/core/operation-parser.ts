@@ -329,12 +329,15 @@ function getResponseTypes(
   )
   const inlineErrorTypes: Record<string, unknown> = {}
   const errorTypes = errorEntries.map(({ code, schema }) => {
-    const fallbackName = names.inlineError(
+    const referencedType = resolveResponseType(schema, nameMap)
+    if (referencedType !== undefined) {
+      return { code, typeName: referencedType }
+    }
+    const typeName = names.inlineError(
       operationId,
       capitalize(mapStatusToIdentifier(code))
     )
-    const typeName = resolveResponseType(schema, fallbackName, nameMap)
-    if (typeName === fallbackName) inlineErrorTypes[typeName] = schema
+    inlineErrorTypes[typeName] = schema
     return { code, typeName }
   })
   const errors = errorTypes.length
@@ -389,15 +392,9 @@ function buildSuccessResponsesMap(
 
   const map: OperationResponseMap = {}
   for (const [code, schema] of successCodes) {
-    if (typeof schema === "string") {
-      map[code] = schema
-    } else {
-      map[code] = resolveResponseType(
-        schema,
-        names.inline(operationId, `Status${code}`),
-        nameMap
-      )
-    }
+    map[code] =
+      resolveResponseType(schema, nameMap) ??
+      names.inline(operationId, `Status${code}`)
   }
   return map
 }
@@ -414,13 +411,9 @@ function selectSuccessResponse(
   for (const code of preferredOrder) {
     const schema = responses.get(code)
     if (schema) {
-      if (typeof schema === "string") {
-        return schema
-      }
-      return resolveResponseType(
-        schema,
-        names.inline(operationId, "Response"),
-        nameMap
+      return (
+        resolveResponseType(schema, nameMap) ??
+        names.inline(operationId, "Response")
       )
     }
   }
@@ -428,22 +421,16 @@ function selectSuccessResponse(
   const [, firstSchema] = responses.entries().next().value ?? []
   if (!firstSchema) return undefined
 
-  if (typeof firstSchema === "string") {
-    return firstSchema
-  }
-
-  return resolveResponseType(
-    firstSchema,
-    names.inline(operationId, "Response"),
-    nameMap
+  return (
+    resolveResponseType(firstSchema, nameMap) ??
+    names.inline(operationId, "Response")
   )
 }
 
 function resolveResponseType(
   schema: any,
-  fallbackName: string,
   nameMap?: Map<string, string>
-): string {
+): string | undefined {
   if (typeof schema === "string") {
     return schema
   }
@@ -457,10 +444,7 @@ function resolveResponseType(
     const arrayType = `z.array(${sanitizedItemRef})`
     return schema.nullable === true ? `${arrayType}.nullable()` : arrayType
   }
-  if (schema.allOf && Array.isArray(schema.allOf)) {
-    return fallbackName
-  }
-  return fallbackName
+  return undefined
 }
 
 function getRequestHeaders(parameters: any[]): RequestHeader[] {

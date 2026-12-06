@@ -202,6 +202,53 @@ test("separates inline schemas for operations differing only by initial case", a
   expect(mod.GetX.response.safeParse(42).success).toBe(true)
 })
 
+test("does not reserve unused fallback names for $ref responses", async () => {
+  const spec: OpenAPISpec = {
+    openapi: "3.1.0",
+    info: { title: "Names", version: "1" },
+    paths: {
+      "/ref": {
+        get: {
+          operationId: "listItems",
+          responses: {
+            "200": { description: "ok", content: content(ref("Item")) },
+            "404": {
+              description: "missing",
+              content: content(ref("Error")),
+            },
+          },
+        },
+      },
+      "/inline": {
+        get: {
+          operationId: "ListItems",
+          responses: {
+            "200": { description: "ok", content: content(object) },
+            "404": { description: "missing", content: content(object) },
+          },
+        },
+      },
+    },
+    components: {
+      schemas: {
+        Item: { type: "string" },
+        Error: { type: "string" },
+      },
+    },
+  }
+  const mod = await generateAndLoad("unused-fallback", spec)
+  expect(mod.listItems.response).toBe(mod.Item)
+  expect(mod.listItems.errors.notFound).toBe(mod.Error)
+  expect(mod.ListItemsResponse).toBe(mod.ListItems.response)
+  expect(mod.ListItemsNotFound).toBe(mod.ListItems.errors.notFound)
+  expect(mod._ListItemsResponse).toBeUndefined()
+  expect(mod.ListItemsNotFoundBody).toBeUndefined()
+  expect(mod.ListItems.response.safeParse({ message: "ok" }).success).toBe(true)
+  expect(
+    mod.ListItems.errors.notFound.safeParse({ message: "missing" }).success
+  ).toBe(true)
+})
+
 test("unselected operations and components do not claim emitted names", async () => {
   const spec = specFor("getX", { GetXRequest: { type: "boolean" } })
   spec.paths["/other"] = {
