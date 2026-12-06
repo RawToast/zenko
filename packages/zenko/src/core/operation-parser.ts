@@ -1,6 +1,10 @@
 import { extractRefName } from "../utils/topological-sort"
 import { toCamelCase, capitalize } from "../utils/string-utils"
-import { isErrorStatus, mapStatusToIdentifier } from "../utils/http-status"
+import {
+  errorTypeName,
+  isErrorStatus,
+  mapStatusToIdentifier,
+} from "../utils/http-status"
 import {
   findContentType,
   normalizeResponseSchema,
@@ -358,10 +362,9 @@ function buildErrorResponsesMap(
 
   const map: OperationResponseMap = {}
   for (const { code, schema } of errorEntries) {
-    const identifier = mapStatusToIdentifier(code)
     map[code] = resolveResponseType(
       schema,
-      `${capitalize(toCamelCase(operationId))}${capitalize(identifier)}`,
+      errorTypeName(operationId, code),
       nameMap
     )
   }
@@ -417,7 +420,7 @@ function buildErrorGroups(
     const identifier = mapStatusToIdentifier(code)
     const typeName = resolveResponseType(
       schema,
-      `${capitalize(toCamelCase(operationId))}${capitalize(identifier)}`,
+      errorTypeName(operationId, code),
       nameMap
     )
 

@@ -487,7 +487,7 @@ describe("collectInlineTypes", () => {
       expect(result.size).toBe(0)
     })
 
-    test("should only collect 2xx response schemas", () => {
+    test("should name inline error schemas after their status", () => {
       const operations = [mockOperation]
       const spec = {
         paths: {
@@ -551,7 +551,9 @@ describe("collectInlineTypes", () => {
 
       const result = collectInlineResponseTypes(operations, spec)
 
-      expect(result.size).toBe(1)
+      expect(result.size).toBe(3)
+      expect(result.has("TestOperationBadRequest")).toBe(true)
+      expect(result.has("TestOperationInternalServerError")).toBe(true)
       expect(result.has("TestOperationResponse")).toBe(true)
       // Should collect both 200 and 201 responses with the same type name
       // The last one processed (201) should win
