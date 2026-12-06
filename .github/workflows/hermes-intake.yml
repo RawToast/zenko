@@ -1,0 +1,70 @@
+name: Hermes intake
+
+# Sends labelled issues to the Hermes agent factory (kanban board "zenko").
+#   label `hermes`          -> full run: triage -> implement -> review -> QA -> PR
+#   label `hermes:dry-run`  -> planner triages and comments only (no cards/PRs)
+#   manual dispatch         -> pick an issue + dry-run toggle
+# Secrets: HERMES_WEBHOOK_URL (published by the tunnel script), HERMES_WEBHOOK_SECRET (HMAC key).
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: Issue number
+        required: true
+        type: number
+      dry_run:
+        description: Dry run (triage comment only)
+        type: boolean
+        default: true
+
+permissions:
+  issues: read
+
+concurrency:
+  group: hermes-intake-${{ github.event.issue.number || inputs.issue_number }}
+  cancel-in-progress: false
+
+jobs:
+  send:
+    if: >-
+      github.repository == 'RawToast/zenko' &&
+      (github.event_name == 'workflow_dispatch' ||
+       github.event.label.name == 'hermes' ||
+       github.event.label.name == 'hermes:dry-run')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Send issue to Hermes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          URL: ${{ secrets.HERMES_WEBHOOK_URL }}
+          SECRET: ${{ secrets.HERMES_WEBHOOK_SECRET }}
+          NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
+          DRY: ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) || github.event.label.name == 'hermes:dry-run' }}
+          SENDER: ${{ github.actor }}
+          TRIGGER: ${{ github.event_name == 'workflow_dispatch' && 'workflow_dispatch' || format('label {0}', github.event.label.name) }}
+          DELIVERY: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          if [ -z "${URL}" ] || [ -z "${SECRET}" ]; then
+            echo "::error::HERMES_WEBHOOK_URL / HERMES_WEBHOOK_SECRET not set (is the tunnel running?)"; exit 1
+          fi
+          TITLE=$(gh issue view "$NUMBER" -R "$GITHUB_REPOSITORY" --json title --jq .title)
+          BODY=$(jq -cn \
+            --arg repo "$GITHUB_REPOSITORY" --argjson number "$NUMBER" --arg title "$TITLE" \
+            --argjson dry "$DRY" --arg sender "$SENDER" --arg trigger "$TRIGGER" \
+            '{event_type:"zenko_issue", repository:$repo, issue:{number:$number, title:$title},
+              dry_run:$dry, sender:$sender, trigger:$trigger}')
+          SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | cut -d' ' -f1)
+          STATUS=$(curl -sS -o /tmp/resp -w '%{http_code}' --max-time 30 --retry 3 --retry-all-errors \
+            -X POST "$URL" \
+            -H 'Content-Type: application/json' \
+            -H 'X-GitHub-Event: zenko_issue' \
+            -H "X-GitHub-Delivery: $DELIVERY" \
+            -H "X-Hub-Signature-256: sha256=$SIG" \
+            --data "$BODY")
+          echo "Hermes responded $STATUS: $(cat /tmp/resp)"
+          [ "$STATUS" -ge 200 ] && [ "$STATUS" -lt 300 ]
