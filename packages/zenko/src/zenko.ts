@@ -288,6 +288,11 @@ export function generateWithMetadata(
       continue
     }
 
+    const locals = allocateLocalNames([
+      ...op.pathParams.map((param) => param.name),
+      ...op.queryParams.map((param) => param.name),
+    ])
+    const localName = (name: string) => locals.get(name)!
     const destructure = (name: string) =>
       localName(name) === name
         ? name
@@ -968,13 +973,22 @@ const generatedPathLocals = new Set([
   "_searchParams",
 ])
 
-/** Local variable name for a parameter inside a generated path function. */
-function localName(name: string): string {
-  if (isValidJSIdentifier(name) && !generatedPathLocals.has(name)) return name
-  const camel = toCamelCase(name)
-  return isValidJSIdentifier(camel) && !generatedPathLocals.has(camel)
-    ? camel
-    : `_${camel}`
+/**
+ * Picks a distinct local variable for each parameter of a generated path
+ * function, avoiding the function's own locals.
+ */
+function allocateLocalNames(names: string[]): Map<string, string> {
+  const used = new Set(generatedPathLocals)
+  const locals = new Map<string, string>()
+  for (const name of names) {
+    if (locals.has(name)) continue
+    let local = isValidJSIdentifier(name) ? name : toCamelCase(name)
+    if (!isValidJSIdentifier(local)) local = `_${local}`
+    while (used.has(local)) local = `_${local}`
+    used.add(local)
+    locals.set(name, local)
+  }
+  return locals
 }
 
 function convertQueryParamValue(schema: any, accessor: string): string {
