@@ -3,7 +3,6 @@ import * as fs from "fs"
 import * as path from "path"
 
 import { afterAll, describe, expect, test } from "bun:test"
-import ts from "typescript"
 
 import { issue86JsonPath, schemaEdgeCasesYamlPath } from "@zenko/specs"
 
@@ -32,18 +31,24 @@ function writeGenerated(name: string, options?: GenerateOptions): string {
   return file
 }
 
-function typeErrors(file: string): string[] {
-  const program = ts.createProgram([file], {
-    strict: true,
-    noEmit: true,
-    skipLibCheck: true,
-    target: ts.ScriptTarget.ESNext,
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-  })
-  return ts
-    .getPreEmitDiagnostics(program)
-    .map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"))
+function expectTypecheck(file: string): void {
+  const { exitCode, stdout, stderr } = Bun.spawnSync([
+    process.execPath,
+    "run",
+    "tsrs",
+    "--ignoreConfig",
+    "--noEmit",
+    "--strict",
+    "--skipLibCheck",
+    "--target",
+    "esnext",
+    "--module",
+    "esnext",
+    "--moduleResolution",
+    "bundler",
+    file,
+  ])
+  expect(exitCode, stdout.toString() + stderr.toString()).toBe(0)
 }
 
 async function load(file: string): Promise<GeneratedModule> {
@@ -65,7 +70,7 @@ describe("issue #86 spec through the CLI", () => {
   ])
 
   test("generated file typechecks", () => {
-    expect(typeErrors(file)).toEqual([])
+    expectTypecheck(file)
   })
 
   test("validates the values from the issue", async () => {
@@ -85,8 +90,8 @@ describe("schema escaping and OpenAPI 3.0 nullable", () => {
   const openEnumFile = writeGenerated("open-enums", { openEnums: true })
 
   test("generated module typechecks", () => {
-    expect(typeErrors(file)).toEqual([])
-    expect(typeErrors(openEnumFile)).toEqual([])
+    expectTypecheck(file)
+    expectTypecheck(openEnumFile)
   })
 
   test("string enum values keep their quotes and backslashes", async () => {
@@ -311,7 +316,7 @@ describe("inline specs", () => {
       "3.1.0",
       { openEnums: ["Retry", "Status", "Shape", "Count", "HttpStatus"] }
     )
-    expect(typeErrors(file)).toEqual([])
+    expectTypecheck(file)
     const { Retry, Status, Shape, Count, HttpStatus } = (await load(
       file
     )) as unknown as Record<string, { parse: (value: unknown) => unknown }>
@@ -352,7 +357,7 @@ describe("inline specs", () => {
       file,
       '\nexport const access: string = Access.parse("read,write");\n'
     )
-    expect(typeErrors(file)).toEqual([])
+    expectTypecheck(file)
     const { CachePolicy, Access, Limit, Settings } = await load(file)
     expect(parses(CachePolicy, "inherit")).toBe(true)
     expect(parses(CachePolicy, "other")).toBe(false)
@@ -382,7 +387,7 @@ describe("inline specs", () => {
       file,
       "\nexport const modes: readonly string[] = Wrapper.shape.mode.options;\n"
     )
-    expect(typeErrors(file)).toEqual([])
+    expectTypecheck(file)
     const { Wrapper } = await load(file)
     expect(parses(Wrapper, { mode: "[object Object]", level: 1 })).toBe(true)
     expect(parses(Wrapper, { level: "1" })).toBe(false)
@@ -405,7 +410,7 @@ describe("inline specs", () => {
       file,
       "\nexport const known: readonly string[] = Upcoming.options[0].options;\n"
     )
-    expect(typeErrors(file)).toEqual([])
+    expectTypecheck(file)
     const { Upcoming } = (await load(file)) as unknown as Record<
       string,
       { parse: (value: unknown) => unknown }
@@ -424,7 +429,7 @@ describe("inline specs", () => {
       file,
       '\nexport const draft: string = Count.options[1].parse("draft");\n'
     )
-    expect(typeErrors(file)).toEqual([])
+    expectTypecheck(file)
     const { draft } = (await load(file)) as unknown as { draft: string }
     expect(draft).toBe("Unknown:draft")
   })
@@ -480,7 +485,7 @@ describe("inline specs", () => {
         "3.0.3",
         { types: { optionalType } }
       )
-      expect(typeErrors(file)).toEqual([])
+      expectTypecheck(file)
       const { Profile } = (await load(file)) as unknown as Record<
         string,
         { parse: (value: unknown) => unknown }
@@ -537,7 +542,7 @@ describe("inline specs", () => {
       },
       "3.1.0"
     )
-    expect(typeErrors(file)).toEqual([])
+    expectTypecheck(file)
     const { Box } = (await load(file)) as unknown as Record<
       string,
       { parse: (value: unknown) => unknown }
@@ -571,7 +576,7 @@ describe("inline specs", () => {
         discriminator: { propertyName: "kind" },
       },
     })
-    expect(typeErrors(file)).toEqual([])
+    expectTypecheck(file)
     const { Choice } = await load(file)
     expect(parses(Choice, { kind: "text", text: "hello" })).toBe(true)
     expect(parses(Choice, { text: "hello" })).toBe(false)
@@ -640,7 +645,7 @@ describe("inline specs", () => {
           `export const plain: string | null | undefined = Profile.shape.plain.parse(null);\n` +
           `export const label: string = Profile.shape.label${unwrap}.options[0].min(2).parse("ok");\n`
       )
-      expect(typeErrors(file)).toEqual([])
+      expectTypecheck(file)
       const generated = (await load(file)) as unknown as Record<string, unknown>
       expect(generated["modes"]).toEqual(["read", "write"])
       expect(generated["nick"]).toBe("Ada")
@@ -691,7 +696,7 @@ describe("inline specs", () => {
         '\nexport const request: string = CreateProfileRequest.shape.nickname.unwrap().unwrap().min(2).parse("Ada");\n' +
         'export const response: string = CreateProfileResponse.shape.nickname.unwrap().unwrap().min(2).parse("Ada");\n'
     )
-    expect(typeErrors(file)).toEqual([])
+    expectTypecheck(file)
     const generated = (await load(file)) as unknown as Record<string, unknown>
     expect(generated["request"]).toBe("Ada")
     expect(generated["response"]).toBe("Ada")
@@ -705,7 +710,7 @@ describe("inline specs", () => {
       "3.0.3",
       { openEnums: { open: true, unknownPrefix } }
     )
-    expect(typeErrors(file)).toEqual([])
+    expectTypecheck(file)
     const { Status } = (await load(file)) as unknown as Record<
       string,
       { parse: (value: unknown) => unknown }
@@ -762,7 +767,7 @@ describe("nullable resolution", () => {
         { type: "object", properties: { b: { type: "string" } } },
       ],
     }
-    expect(typeErrors(generateInline("aliases", schemas))).toEqual([])
+    expectTypecheck(generateInline("aliases", schemas))
   })
 
   const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
@@ -826,7 +831,7 @@ describe("names TypeScript rejects as type aliases", () => {
       "3.0.3",
       { openEnums: ["_as"] }
     )
-    expect(typeErrors(file)).toEqual([])
+    expectTypecheck(file)
     const generated = (await load(file)) as unknown as Record<
       string,
       Parser & { parse: (value: unknown) => unknown }
@@ -885,7 +890,7 @@ const checks: [z.ZodNumber, z.ZodNumber, z.ZodString, z.ZodString, undefined] = 
 void checks;
 `
     )
-    expect(typeErrors(file)).toEqual([])
+    expectTypecheck(file)
     const { getRefs, getText } = (await load(file)) as unknown as Record<
       string,
       { response: Parser; errors: Record<string, Parser | undefined> }
@@ -899,7 +904,7 @@ void checks;
 
   test("drop characters toCamelCase removes", async () => {
     const file = generateInline("unicode-name", { Café: { type: "string" } })
-    expect(typeErrors(file)).toEqual([])
+    expectTypecheck(file)
     expect(parses((await load(file))["Caf"], "ok")).toBe(true)
   })
 })
@@ -941,7 +946,7 @@ describe("operation filtering", () => {
         types: { helpers: "inline" },
       })
     )
-    expect(typeErrors(file)).toEqual([])
+    expectTypecheck(file)
     const { PetName, getPet } = (await load(file)) as unknown as Record<
       string,
       Parser & { response: Parser }

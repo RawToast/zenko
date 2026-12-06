@@ -20,7 +20,7 @@
     },
     "build": {
       "outputs": ["dist/**"],
-      "inputs": ["**/*.{ts,tsx}"]
+      "inputs": ["**/*.{ts,tsx}", "tsconfig.json"]
     },
     "//#lint": {},
     "//#lint:check": {},
@@ -29,6 +29,7 @@
     "check-types": {
       "dependsOn": ["codegen", "^check-types"],
       "inputs": [
+        "tsconfig.json",
         "**/*.{ts,tsx}",
         "**/*.gen.ts",
         "**/*.yaml",

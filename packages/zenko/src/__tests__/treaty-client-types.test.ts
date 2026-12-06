@@ -6,7 +6,7 @@ import type { TreatyResultFor } from "../treaty-infer"
 import type { TreatyResult } from "../treaty-types"
 import type { OperationDefinition, OperationErrors } from "../types"
 
-/** Compile-time equality check (fails `tsc` when types diverge). */
+/** Compile-time equality check (fails `check-types` when types diverge). */
 type ExpectEqual<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
     ? true

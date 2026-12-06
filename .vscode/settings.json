@@ -10,9 +10,7 @@
     "**/bun.lock": true
   },
   "typescript.experimental.expandableHover": true,
-  // always choose typescript from node_modules
-  "typescript.tsdk": "./node_modules/@typescript/native-preview/lib",
-  "typescript.enablePromptUseWorkspaceTsdk": true,
+  "js/ts.tsdk.path": "./node_modules/tsrs/tsdk",
   "[javascript][javascriptreact][typescript][typescriptreact][json][jsonc][html][css]": {
     "editor.defaultFormatter": "oxc.oxc-vscode"
   },
@@ -26,5 +24,5 @@
     ".prettierrc.json": ".oxfmtrc.json, .oxlintrc.json"
   },
   "oxc.enable": true,
-  "typescript.experimental.useTsgo": true
+  "js/ts.experimental.useTsgo": true
 }
