@@ -1,5 +1,3 @@
-import { capitalize, toCamelCase } from "./string-utils"
-
 const statusNameMap: Record<string, string> = {
   "400": "badRequest",
   "401": "unauthorized",
@@ -76,11 +74,6 @@ export function mapStatusToIdentifier(status: string): string {
   return /^[a-zA-Z_$]/.test(candidate)
     ? candidate
     : `status${candidate.charAt(0).toUpperCase()}${candidate.slice(1)}`
-}
-
-/** Name of the type generated for an operation's inline error schema. */
-export function errorTypeName(operationId: string, status: string): string {
-  return `${capitalize(toCamelCase(operationId))}${capitalize(mapStatusToIdentifier(status))}`
 }
 
 export function getStatusCategory(status: string): StatusCategory {

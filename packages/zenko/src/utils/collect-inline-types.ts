@@ -1,5 +1,4 @@
 import { toCamelCase, capitalize } from "./string-utils"
-import { errorTypeName, isErrorStatus } from "./http-status"
 import { findContentType, normalizeResponseSchema } from "./schema-utils"
 import {
   buildOperationLookup,
@@ -130,21 +129,12 @@ export function collectInlineResponseTypes(
         if (!schema.$ref || schema.allOf || schema.oneOf || schema.anyOf) {
           responseTypesToGenerate.set(typeName, schema)
         }
-      } else if (isErrorStatus(statusCode) && (response as any).content) {
-        const content = (response as any).content
-        const contentType = findContentType(content)
-        const schema = normalizeResponseSchema(
-          contentType,
-          content[contentType]?.schema
-        )
-        if (!schema || schema.$ref) continue
-        if (schema.type === "array" && schema.items?.$ref) continue
-
-        responseTypesToGenerate.set(
-          errorTypeName(op.operationId, statusCode),
-          schema
-        )
       }
+    }
+    for (const [typeName, schema] of Object.entries(
+      op.inlineErrorTypes ?? {}
+    )) {
+      responseTypesToGenerate.set(typeName, schema)
     }
   }
 

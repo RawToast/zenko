@@ -1,10 +1,6 @@
 import { extractRefName } from "../utils/topological-sort"
 import { toCamelCase, capitalize } from "../utils/string-utils"
-import {
-  errorTypeName,
-  isErrorStatus,
-  mapStatusToIdentifier,
-} from "../utils/http-status"
+import { isErrorStatus, mapStatusToIdentifier } from "../utils/http-status"
 import {
   findContentType,
   normalizeResponseSchema,
@@ -51,6 +47,7 @@ export function parseOperations(
           successResponses,
           errorResponses,
           errorStatusKeys,
+          inlineErrorTypes,
         } = getResponseTypes(
           operation,
           (operation as { operationId: string }).operationId,
@@ -72,6 +69,7 @@ export function parseOperations(
           successResponses,
           errorResponses,
           errorStatusKeys,
+          inlineErrorTypes,
           requestHeaders,
           errors,
           security,
@@ -96,6 +94,7 @@ export function parseOperations(
           successResponses,
           errorResponses,
           errorStatusKeys,
+          inlineErrorTypes,
         } = getResponseTypes(
           operation,
           (operation as { operationId: string }).operationId,
@@ -121,6 +120,7 @@ export function parseOperations(
           successResponses,
           errorResponses,
           errorStatusKeys,
+          inlineErrorTypes,
           requestHeaders,
           errors,
           security,
@@ -245,6 +245,7 @@ function getResponseTypes(
   successResponses?: OperationResponseMap
   errorResponses?: OperationResponseMap
   errorStatusKeys?: Record<string, string>
+  inlineErrorTypes: Record<string, unknown>
 } {
   const responses = operation.responses ?? {}
   const successCodes = new Map<string, string>()
@@ -298,17 +299,33 @@ function getResponseTypes(
     operationId,
     nameMap
   )
-  const errors = buildErrorGroups(errorEntries, operationId, nameMap)
+  const taken = new Set(nameMap?.values())
+  const inlineErrorTypes: Record<string, unknown> = {}
+  const errorTypes = errorEntries.map(({ code, schema }) => {
+    let fallbackName = `${capitalize(toCamelCase(operationId))}${capitalize(mapStatusToIdentifier(code))}`
+    while (taken.has(fallbackName)) fallbackName = `${fallbackName}Body`
+    const typeName = resolveResponseType(schema, fallbackName, nameMap)
+    if (typeName === fallbackName) inlineErrorTypes[typeName] = schema
+    return { code, typeName }
+  })
+  const errors = errorTypes.length
+    ? Object.fromEntries(
+        errorTypes.map(({ code, typeName }) => [
+          mapStatusToIdentifier(code),
+          typeName,
+        ])
+      )
+    : undefined
   const successResponses = buildSuccessResponsesMap(
     successCodes,
     operationId,
     nameMap
   )
-  const errorResponses = buildErrorResponsesMap(
-    errorEntries,
-    operationId,
-    nameMap
-  )
+  const errorResponses = errorTypes.length
+    ? Object.fromEntries(
+        errorTypes.map(({ code, typeName }) => [code, typeName])
+      )
+    : undefined
   const errorStatusKeys = buildErrorStatusKeys(errorEntries)
 
   return {
@@ -317,6 +334,7 @@ function getResponseTypes(
     successResponses,
     errorResponses,
     errorStatusKeys,
+    inlineErrorTypes,
   }
 }
 
@@ -349,24 +367,6 @@ function buildSuccessResponsesMap(
         nameMap
       )
     }
-  }
-  return map
-}
-
-function buildErrorResponsesMap(
-  errorEntries: Array<{ code: string; schema: any }>,
-  operationId: string,
-  nameMap?: Map<string, string>
-): OperationResponseMap | undefined {
-  if (errorEntries.length === 0) return undefined
-
-  const map: OperationResponseMap = {}
-  for (const { code, schema } of errorEntries) {
-    map[code] = resolveResponseType(
-      schema,
-      errorTypeName(operationId, code),
-      nameMap
-    )
   }
   return map
 }
@@ -405,29 +405,6 @@ function selectSuccessResponse(
     `${capitalize(toCamelCase(operationId))}Response`,
     nameMap
   )
-}
-
-function buildErrorGroups(
-  errors: Array<{ code: string; schema: any }> = [],
-  operationId: string,
-  nameMap?: Map<string, string>
-): OperationErrorGroup | undefined {
-  if (!errors.length) return undefined
-
-  const group: OperationErrorGroup = {}
-
-  for (const { code, schema } of errors) {
-    const identifier = mapStatusToIdentifier(code)
-    const typeName = resolveResponseType(
-      schema,
-      errorTypeName(operationId, code),
-      nameMap
-    )
-
-    group[identifier] = typeName
-  }
-
-  return group
 }
 
 function resolveResponseType(
