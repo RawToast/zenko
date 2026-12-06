@@ -104,3 +104,56 @@ export function resolveParameter(parameter: any, spec: OpenAPISpec) {
 
   return parameter
 }
+
+const RESPONSES_REF_PREFIX = "#/components/responses/"
+
+type PathItems = Record<string, Record<string, unknown>>
+
+/**
+ * Replaces each operation response that `$ref`s `#/components/responses/*`
+ * with the referenced response, so every reader of `operation.responses`
+ * sees its content. Returns a new spec and leaves the input unchanged.
+ */
+export function inlineResponseRefs(spec: OpenAPISpec): OpenAPISpec {
+  const definitions = spec.components?.responses
+  if (!definitions) return spec
+
+  const resolveResponse = (response: unknown) => {
+    const ref = (response as { $ref?: unknown } | undefined)?.$ref
+    if (typeof ref !== "string" || !ref.startsWith(RESPONSES_REF_PREFIX)) {
+      return response
+    }
+    return definitions[ref.slice(RESPONSES_REF_PREFIX.length)] ?? response
+  }
+
+  const resolveOperation = (operation: unknown) => {
+    const responses = (operation as { responses?: unknown } | undefined)
+      ?.responses
+    if (!responses || typeof responses !== "object") return operation
+    return {
+      ...(operation as object),
+      responses: mapValues(
+        responses as Record<string, unknown>,
+        resolveResponse
+      ),
+    }
+  }
+
+  const resolvePathItems = (items: PathItems) =>
+    mapValues(items, (pathItem) => mapValues(pathItem, resolveOperation))
+
+  return {
+    ...spec,
+    ...(spec.paths && { paths: resolvePathItems(spec.paths) }),
+    ...(spec.webhooks && { webhooks: resolvePathItems(spec.webhooks) }),
+  }
+}
+
+function mapValues<T, U>(
+  record: Record<string, T>,
+  fn: (value: T) => U
+): Record<string, U> {
+  return Object.fromEntries(
+    Object.entries(record).map(([key, value]) => [key, fn(value)])
+  )
+}

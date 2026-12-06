@@ -12,6 +12,7 @@ import {
 import { analyzeZenkoUsage, generateZenkoImport } from "./utils/tree-shaking"
 import { collectReferencedSchemas } from "./utils/collect-referenced-schemas"
 import { normalizeSpecForSchemaVersion } from "./utils/normalize-oas2"
+import { inlineResponseRefs } from "./utils/schema-utils"
 import {
   type SchemaOptions,
   generateZodSchema,
@@ -49,6 +50,7 @@ export type OpenAPISpec = {
   components?: {
     schemas?: Record<string, unknown>
     parameters?: Record<string, unknown>
+    responses?: Record<string, unknown>
     securitySchemes?: Record<string, unknown>
   }
 }
@@ -197,7 +199,7 @@ export function generateWithMetadata(
     nullAcceptingSchemas: new Set(),
   }
 
-  spec = normalizeSpecForSchemaVersion(spec, schemaVersion)
+  spec = inlineResponseRefs(normalizeSpecForSchemaVersion(spec, schemaVersion))
 
   output.push('import { z } from "zod";')
 
