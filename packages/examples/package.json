@@ -11,15 +11,14 @@
     "check-types": "tsrs --noEmit"
   },
   "dependencies": {
-    "@effect/platform": "0.97.1",
-    "@effect/platform-node": "0.108.1",
+    "@effect/platform-node": "4.2.0",
     "axios": "1.22.0",
-    "effect": "3.22.1",
+    "effect": "4.2.0",
     "undici": "8.14.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/bun": "1.3.14",
+    "@types/bun": "1.4.5",
     "@zenko/specs": "workspace:*",
     "zenko": "workspace:*"
   },

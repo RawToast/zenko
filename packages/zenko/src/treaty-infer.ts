@@ -231,11 +231,13 @@ export type LeafCall<Op extends AnyOperationDefinition> = Op extends {
       ) => Promise<TreatyResult<SuccessData<Op>>>
 
 type LeafMethods<R> = {
-  [K in keyof R as K extends symbol
-    ? never
-    : R[K] extends AnyOperationDefinition
-      ? K
-      : never]: R[K] extends AnyOperationDefinition ? LeafCall<R[K]> : never
+  [
+    K in keyof R as K extends symbol
+      ? never
+      : R[K] extends AnyOperationDefinition
+        ? K
+        : never
+  ]: R[K] extends AnyOperationDefinition ? LeafCall<R[K]> : never
 }
 
 type DynamicParamKey<R> = Extract<keyof R, `:${string}`>
@@ -253,17 +255,17 @@ type DynamicBranch<R> = [DynamicParamKey<R>] extends [never]
     : unknown
 
 type StaticSegmentChildren<R> = {
-  [K in keyof R as K extends symbol
-    ? never
-    : K extends `:${string}`
+  [
+    K in keyof R as K extends symbol
       ? never
-      : R[K] extends AnyOperationDefinition
+      : K extends `:${string}`
         ? never
-        : R[K] extends Record<string, unknown>
-          ? K
-          : never]: R[K] extends Record<string, unknown>
-    ? TreatyRouteTreeClient<R[K]>
-    : never
+        : R[K] extends AnyOperationDefinition
+          ? never
+          : R[K] extends Record<string, unknown>
+            ? K
+            : never
+  ]: R[K] extends Record<string, unknown> ? TreatyRouteTreeClient<R[K]> : never
 }
 
 /**
