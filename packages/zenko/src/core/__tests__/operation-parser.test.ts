@@ -160,6 +160,7 @@ describe("parseOperations", () => {
     expect(operations).toHaveLength(2)
 
     const [pathOp, webhookOp] = operations
+    expect(pathOp?.source).toBe("path")
     expect(pathOp?.responseType).toBe("log")
     expect(pathOp?.successResponses).toEqual({
       "201": "log",
@@ -167,6 +168,7 @@ describe("parseOperations", () => {
     })
     expect(pathOp?.errors).toBeUndefined()
 
+    expect(webhookOp?.source).toBe("webhook")
     expect(webhookOp?.path).toBe("onPetStatus")
     expect(webhookOp?.requestType).toBe("petStatus")
     expect(webhookOp?.responseType).toBe("undefined")

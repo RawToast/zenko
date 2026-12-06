@@ -2,7 +2,6 @@
 
 exports[`Webhook Example should generate complete TypeScript output for webhook-only spec: webhook-complete-output 1`] = `
 "import { z } from "zod";
-import type { OperationDefinition, OperationErrors } from "zenko";
 
 // Generated Zod Schemas
 
@@ -16,7 +15,6 @@ export type Pet = z.infer<typeof Pet>;
 
 // Path Functions
 export const paths = {
-  newPet: () => "newPet",
 } as const;
 
 // Header Schemas
@@ -26,33 +24,12 @@ export const headerSchemas = {
 
 // Header Functions
 export const headers = {
-  newPet: () => headerSchemas.newPet.parse({}),
 } as const;
 
 // Operation Types
-export type NewPetOperation = OperationDefinition<
-  "post",
-  typeof paths.newPet,
-  typeof Pet,
-  undefined,
-  undefined,
-  OperationErrors,
-  undefined
->;
-
 // Operation Objects
-export const newPet: NewPetOperation = {
-  method: "post",
-  path: paths.newPet,
-  request: Pet,
-} as const;
-
 // Operation Metadata
 export const operationMetadata = {
-  newPet: {
-    method: "post",
-    path: "newPet",
-  },
 } as const;
 "
 `;
@@ -74,7 +51,6 @@ export type Pet = z.infer<typeof Pet>;
 // Path Functions
 export const paths = {
   listPets: () => "/pets",
-  newPet: () => "newPet",
 } as const;
 
 // Header Schemas
@@ -86,7 +62,6 @@ export const headerSchemas = {
 // Header Functions
 export const headers = {
   listPets: () => headerSchemas.listPets.parse({}),
-  newPet: () => headerSchemas.newPet.parse({}),
 } as const;
 
 // Generated Response Types
@@ -106,27 +81,11 @@ export type ListPetsOperation = OperationDefinition<
   undefined
 >;
 
-export type NewPetOperation = OperationDefinition<
-  "post",
-  typeof paths.newPet,
-  typeof Pet,
-  undefined,
-  undefined,
-  OperationErrors,
-  undefined
->;
-
 // Operation Objects
 export const listPets: ListPetsOperation = {
   method: "get",
   path: paths.listPets,
   response: z.array(Pet),
-} as const;
-
-export const newPet: NewPetOperation = {
-  method: "post",
-  path: paths.newPet,
-  request: Pet,
 } as const;
 
 // Operation Metadata
@@ -135,10 +94,6 @@ export const operationMetadata = {
     method: "get",
     path: "/pets",
     successResponses: {"200":"z.array(Pet)"},
-  },
-  newPet: {
-    method: "post",
-    path: "newPet",
   },
 } as const;
 "

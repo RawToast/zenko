@@ -19,6 +19,10 @@ import type {
 } from "../types/operation"
 import type { OpenAPISpec } from "../zenko"
 
+export type ParsedOperation = Operation & {
+  source: "path" | "webhook"
+}
+
 /**
  * Converts an OpenAPI spec into a flat list of Operation objects describing each path, method, and webhook operation.
  *
@@ -29,8 +33,8 @@ import type { OpenAPISpec } from "../zenko"
 export function parseOperations(
   spec: OpenAPISpec,
   nameMap?: Map<string, string>
-): Operation[] {
-  const operations: Operation[] = []
+): ParsedOperation[] {
+  const operations: ParsedOperation[] = []
 
   if (spec.paths) {
     for (const [path, pathItem] of Object.entries(spec.paths)) {
@@ -59,6 +63,7 @@ export function parseOperations(
         const security = getOperationSecurity(operation, spec)
 
         operations.push({
+          source: "path",
           operationId: (operation as { operationId: string }).operationId,
           path,
           method: normalizedMethod,
@@ -110,6 +115,7 @@ export function parseOperations(
         const security = getOperationSecurity(operation, spec)
 
         operations.push({
+          source: "webhook",
           operationId: (operation as { operationId: string }).operationId,
           path,
           method: normalizedMethod,

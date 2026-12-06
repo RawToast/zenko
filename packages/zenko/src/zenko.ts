@@ -20,7 +20,7 @@ import {
   STRIP_NULLABLE,
   stripNullableHelper,
 } from "./core/schema-generator"
-import { parseOperations } from "./core/operation-parser"
+import { parseOperations, type ParsedOperation } from "./core/operation-parser"
 import {
   generateRequestTypes,
   generateResponseTypes,
@@ -116,10 +116,10 @@ function resolveEnumConfig(openEnums?: boolean | string[] | EnumConfig): {
 }
 
 function selectOperations(
-  operations: Operation[],
+  operations: ParsedOperation[],
   operationIds: string[]
-): Operation[] {
-  const selected = new Set<Operation>()
+): ParsedOperation[] {
+  const selected = new Set<ParsedOperation>()
 
   for (const requestedId of operationIds) {
     const exactMatches = operations.filter(
@@ -222,8 +222,10 @@ export function generateWithMetadata(
   const nameMap = buildSchemaNameMap(
     componentNames.filter((name) => schemasToGenerate.has(name))
   )
-  const operations = operationsFor(nameMap)
-  assertUniqueOperationNames(operations)
+  const allOperations = operationsFor(nameMap)
+  assertUniqueOperationNames(allOperations)
+  // Webhooks contribute schemas, but their names are not request paths.
+  const operations = allOperations.filter((op) => op.source === "path")
 
   // Generate helper types import right after Zod import
   appendHelperTypesImport(output, typesConfig, operations)
@@ -390,7 +392,7 @@ export function generateWithMetadata(
   output.push("// Header Schemas")
   output.push("export const headerSchemas = {")
 
-  for (const op of operations) {
+  for (const op of allOperations) {
     const camelCaseOperationId = toCamelCase(op.operationId)
     if (!op.requestHeaders || op.requestHeaders.length === 0) {
       output.push(
@@ -495,8 +497,8 @@ export function generateWithMetadata(
   }
 
   // Generate request and response types before operation types
-  generateRequestTypes(output, operations, spec, nameMap, schemaOptions)
-  generateResponseTypes(output, operations, spec, nameMap, schemaOptions)
+  generateRequestTypes(output, allOperations, spec, nameMap, schemaOptions)
+  generateResponseTypes(output, allOperations, spec, nameMap, schemaOptions)
 
   // Generate operation types first (needed for type annotations)
   generateOperationTypes(output, operations, typesConfig)

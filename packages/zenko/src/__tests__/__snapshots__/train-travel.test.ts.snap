@@ -182,7 +182,6 @@ export const paths = {
   getBooking: ({ bookingId }: { bookingId: string }) => \`/bookings/\${encodePathParam(bookingId)}\`,
   deleteBooking: ({ bookingId }: { bookingId: string }) => \`/bookings/\${encodePathParam(bookingId)}\`,
   createBookingPayment: ({ bookingId }: { bookingId: string }) => \`/bookings/\${encodePathParam(bookingId)}/payment\`,
-  newBooking: () => "newBooking",
 } as const;
 
 // Header Schemas
@@ -206,7 +205,6 @@ export const headers = {
   getBooking: () => headerSchemas.getBooking.parse({}),
   deleteBooking: () => headerSchemas.deleteBooking.parse({}),
   createBookingPayment: () => headerSchemas.createBookingPayment.parse({}),
-  newBooking: () => headerSchemas.newBooking.parse({}),
 } as const;
 
 // Security Schemes
@@ -340,16 +338,6 @@ export type CreateBookingPaymentOperation = OperationDefinition<
   readonly [{ readonly OAuth2: readonly ["read"] }]
 >;
 
-export type NewBookingOperation = OperationDefinition<
-  "post",
-  typeof paths.newBooking,
-  typeof NewBookingRequest,
-  undefined,
-  undefined,
-  OperationErrors,
-  readonly [{ readonly OAuth2: readonly ["read"] }]
->;
-
 // Operation Objects
 export const getStations: GetStationsOperation = {
   method: "get",
@@ -454,13 +442,6 @@ export const createBookingPayment: CreateBookingPaymentOperation = {
     },
 } as const;
 
-export const newBooking: NewBookingOperation = {
-  method: "post",
-  path: paths.newBooking,
-  request: NewBookingRequest,
-  security: [{ OAuth2: ["read"] }],
-} as const;
-
 // Operation Metadata
 export const operationMetadata = {
   getStations: {
@@ -511,10 +492,6 @@ export const operationMetadata = {
     successResponses: {"200":"CreateBookingPaymentStatus200"},
     errorResponses: {"400":"Problem","401":"Problem","403":"Problem","429":"Problem","500":"Problem"},
     errorStatusKeys: {"400":"badRequest","401":"unauthorized","403":"forbidden","429":"tooManyRequests","500":"internalServerError"},
-  },
-  newBooking: {
-    method: "post",
-    path: "newBooking",
   },
 } as const;
 "
