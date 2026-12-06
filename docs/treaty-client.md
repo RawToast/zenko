@@ -1,12 +1,14 @@
 # Treaty client (Eden-style)
 
+> Experimental: this API may change in any release, including minor and patch releases. It is not covered by semver.
+
 Zenko can emit **an Eden Treaty-style HTTP client** on top of the same generated operations as the rest of the library. The client is a thin runtime around your OpenAPI-derived Zod operations: it performs `fetch`, builds URLs from path templates, serializes bodies, and returns a **discriminated result** so you can handle success, HTTP errors, and unexpected failures (network, parse, internal) without exceptions as the default contract.
 
 This document describes the **operation-first** surface (`client.someOperation(...)`), the **result types**, and the optional **route-tree** alias (`$routes`). For the implementation history and roadmap, see the plans under `docs/plans/`.
 
 ## Imports
 
-Runtime and types live in the `zenko/treaty` entry (also re-exported from the root `zenko` package for types/helpers):
+Runtime, generator functions, and types live in the `zenko/treaty` entry:
 
 ```ts
 import {
@@ -32,7 +34,19 @@ A typical treaty module contains:
 | `treatyRoutes`                    | Nested object mirroring URL segments and HTTP verbs (used for the Eden-style chain).                                                    |
 | `createClient(baseUrl, options?)` | Returns an **operation-first** client plus `$routes`.                                                                                   |
 
-Configure the treaty file path with **`treatyOutput`** in your Zenko config (see `packages/zenko/zenko-config.schema.json`). The examples package uses a separate `generateTreatyModule` script instead; the idea is the same: treaty output is **derived from** the generated `.gen.ts` and its `operationMetadata`.
+Configure the treaty file path with **`experimental.treaty.output`** on each schema entry in your Zenko config (see `packages/zenko/zenko-config.schema.json`). The examples package uses a separate `generateTreatyModule` script instead; the idea is the same: treaty output is **derived from** the generated `.gen.ts` and its `operationMetadata`.
+
+```json
+{
+  "schemas": [
+    {
+      "input": "api.yaml",
+      "output": "api.gen.ts",
+      "experimental": { "treaty": { "output": "api.treaty.gen.ts" } }
+    }
+  ]
+}
+```
 
 ## Calling operations (primary API)
 

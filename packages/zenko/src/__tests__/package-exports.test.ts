@@ -57,7 +57,13 @@ describe("built package exports", () => {
             const treaty = ${load}("zenko/treaty")
             ${load}("zenko/types")
             assert.equal(typeof main.generate, "function")
-            assert.equal(typeof treaty.createTreatyClient, "function")
+            for (const name of [
+              "createTreatyClient", "generateTreatyModule",
+              "generateTreatyModuleFromMetadata", "unwrap", "orThrow",
+            ]) {
+              assert.equal(Object.hasOwn(main, name), false)
+              assert.equal(typeof treaty[name], "function")
+            }
             assert.equal(treaty.orThrow, treaty.unwrap)
             const response = new Response("ok")
             assert.equal(treaty.unwrap({

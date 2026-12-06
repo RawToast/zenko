@@ -863,7 +863,7 @@ function generateOperationTypes(
 }
 
 /**
- * Emits `operationMetadata` for Treaty-style clients: method, path template, and per-status response type names.
+ * Emits `operationMetadata` containing methods, path templates, and per-status response type names.
  */
 function generateOperationMetadata(
   buffer: string[],

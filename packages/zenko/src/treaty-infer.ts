@@ -26,6 +26,7 @@ export type AnyOperationDefinition = OperationDefinition<
 /**
  * Single argument per call. `params` / `query` are partials of the generated
  * `paths.*` input object (path + query fields); they are merged when building the URL.
+ * @experimental
  */
 export type TreatyRequest<
   TPathArg = Record<string, unknown>,
@@ -55,7 +56,10 @@ type ErrorsRecord<Op extends AnyOperationDefinition> =
     ? NonNullable<Op["errors"]>
     : Record<string, never>
 
-/** Per-operation entry in generated `operationMetadata`. */
+/**
+ * Per-operation entry in generated `operationMetadata`.
+ * @experimental
+ */
 export type TreatyOperationMeta = {
   method: string
   path: string
@@ -138,6 +142,7 @@ type HttpBranches<
     : never
   : never
 
+/** @experimental */
 export type TreatyResultFor<
   Op extends AnyOperationDefinition,
   Meta extends TreatyOperationMeta = TreatyOperationMeta,
@@ -189,6 +194,7 @@ type OperationCall<
         req?: TreatyRequest<PathArg<Op>, unknown>
       ) => Promise<TreatyResultFor<Op, Meta>>
 
+/** @experimental */
 export type TreatyOperationsClient<
   T extends Record<string, AnyOperationDefinition>,
   TMeta extends Record<keyof T & string, TreatyOperationMeta>,
@@ -207,6 +213,7 @@ type TreatyMethodOptions = RequestInit & {
 /**
  * Structural check: `Op["method"] extends "get" | "head"` is wrong when `method` is
  * typed as `RequestMethod` (union) — it would match the GET branch incorrectly.
+ * @experimental
  */
 export type LeafCall<Op extends AnyOperationDefinition> = Op extends {
   method: "get" | "head"
@@ -270,6 +277,7 @@ type StaticSegmentChildren<R> = {
 
 /**
  * Inferred client for a nested `treatyRoutes` object (secondary / `$routes` API).
+ * @experimental
  */
 export type TreatyRouteTreeClient<R> = LeafMethods<R> &
   StaticSegmentChildren<R> &
@@ -277,7 +285,9 @@ export type TreatyRouteTreeClient<R> = LeafMethods<R> &
 
 /**
  * @deprecated Route-tree shape; prefer {@link TreatyOperationsClient}.
+ * @experimental
  */
 export type TreatyClient<R> = TreatyRouteTreeClient<R>
 
+/** @experimental */
 export type TreatyRoutesConstraint = Record<string, unknown>
