@@ -312,7 +312,26 @@ function validateConfig(config: unknown): asserts config is CliConfigFile {
     if (typeof entry.input !== "string" || typeof entry.output !== "string") {
       throw new Error("Each schema entry requires 'input' and 'output' paths")
     }
+    if ("experimental" in entry && !isValidExperimental(entry.experimental)) {
+      throw new Error("'experimental' must be { treaty?: { output: string } }")
+    }
   }
+}
+
+function isValidExperimental(value: unknown): boolean {
+  if (!isRecord(value)) return false
+  const { treaty, ...unknownKeys } = value
+  if (Object.keys(unknownKeys).length > 0) return false
+  if (treaty === undefined) return true
+  return (
+    isRecord(treaty) &&
+    typeof treaty.output === "string" &&
+    treaty.output !== ""
+  )
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function resolvePath(filePath: string, baseDir: string): string {
