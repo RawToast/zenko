@@ -288,31 +288,18 @@ export function generateWithMetadata(
       continue
     }
 
-    const alias = (n: string) => {
-      if (isValidJSIdentifier(n)) return n
-      let aliased = toCamelCase(n)
-      // If still not valid (e.g., starts with number), prefix with underscore
-      if (!isValidJSIdentifier(aliased)) {
-        aliased = `_${aliased}`
-      }
-      return aliased
-    }
+    const destructure = (name: string) =>
+      localName(name) === name
+        ? name
+        : `${formatPropertyName(name)}: ${localName(name)}`
     const destructPieces: string[] = []
     const typePieces: string[] = []
     for (const param of op.pathParams) {
-      destructPieces.push(
-        isValidJSIdentifier(param.name)
-          ? param.name
-          : `${formatPropertyName(param.name)}: ${alias(param.name)}`
-      )
+      destructPieces.push(destructure(param.name))
       typePieces.push(`${formatPropertyName(param.name)}: string`)
     }
     for (const param of op.queryParams) {
-      destructPieces.push(
-        isValidJSIdentifier(param.name)
-          ? param.name
-          : `${formatPropertyName(param.name)}: ${alias(param.name)}`
-      )
+      destructPieces.push(destructure(param.name))
       typePieces.push(
         `${formatPropertyName(param.name)}${param.required ? "" : "?"}: ${mapQueryType(param)}`
       )
@@ -330,7 +317,7 @@ export function generateWithMetadata(
 
     const pathWithParams = op.path.replace(
       /{([^}]+)}/g,
-      (_m, n) => `\${encodePathParam(${alias(n)})}`
+      (_m, n) => `\${encodePathParam(${localName(n)})}`
     )
 
     if (!hasQueryParams) {
@@ -346,9 +333,7 @@ export function generateWithMetadata(
 
     output.push("    const params = new URLSearchParams()")
     for (const param of op.queryParams) {
-      const accessor = isValidJSIdentifier(param.name)
-        ? param.name
-        : alias(toCamelCase(param.name))
+      const accessor = localName(param.name)
       const schema = param.schema ?? {}
 
       if (schema?.type === "array") {
@@ -974,6 +959,22 @@ function mapQuerySchemaType(schema: any): string {
     default:
       return "string"
   }
+}
+
+const generatedPathLocals = new Set([
+  "encodePathParam",
+  "params",
+  "value",
+  "_searchParams",
+])
+
+/** Local variable name for a parameter inside a generated path function. */
+function localName(name: string): string {
+  if (isValidJSIdentifier(name) && !generatedPathLocals.has(name)) return name
+  const camel = toCamelCase(name)
+  return isValidJSIdentifier(camel) && !generatedPathLocals.has(camel)
+    ? camel
+    : `_${camel}`
 }
 
 function convertQueryParamValue(schema: any, accessor: string): string {
