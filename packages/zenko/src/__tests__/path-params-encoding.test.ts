@@ -63,9 +63,21 @@ describe("generated path functions", () => {
   test("keep a path parameter inside its own segment", async () => {
     const paths = await loadPaths()
 
-    expect(paths.getItem!({ itemId: "../admin?x=1#" })).toBe(
-      "/items/..%2Fadmin%3Fx%3D1%23"
-    )
+    const generated = paths.getItem!({ itemId: "../admin?x=1#" })
+
+    expect(generated).toBe("/items/..%2Fadmin%3Fx%3D1%23")
+    expect(new URL(generated, "https://api.test").pathname).toBe(generated)
+  })
+
+  test("reject a path parameter that is a dot segment", async () => {
+    const paths = await loadPaths()
+
+    for (const value of [".", ".."]) {
+      expect(() => paths.getItem!({ itemId: value })).toThrow(
+        `Invalid path parameter value: "${value}"`
+      )
+    }
+    expect(paths.getItem!({ itemId: "..a" })).toBe("/items/..a")
   })
 
   test("encode aliased path parameters next to query parameters", async () => {

@@ -196,6 +196,7 @@ describe("TreatyClient type inference", () => {
       typeof Pet,
       undefined,
       OperationErrors<{
+        badRequest: undefined
         notFound: typeof ApiError
         defaultError: typeof ApiError
       }>,
@@ -206,7 +207,11 @@ describe("TreatyClient type inference", () => {
       method: "get",
       path: paths.showPetById,
       response: Pet,
-      errors: { notFound: ApiError, defaultError: ApiError },
+      errors: {
+        badRequest: undefined,
+        notFound: ApiError,
+        defaultError: ApiError,
+      },
     } as const
 
     const operationMetadata = {
@@ -214,8 +219,16 @@ describe("TreatyClient type inference", () => {
         method: "get",
         path: "/pets/{petId}",
         successResponses: { "200": "Pet" },
-        errorResponses: { "404": "Error", default: "Error" },
-        errorStatusKeys: { "404": "notFound", default: "defaultError" },
+        errorResponses: {
+          "400": "undefined",
+          "404": "Error",
+          default: "Error",
+        },
+        errorStatusKeys: {
+          "400": "badRequest",
+          "404": "notFound",
+          default: "defaultError",
+        },
       },
     } as const
 

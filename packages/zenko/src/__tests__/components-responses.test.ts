@@ -106,13 +106,14 @@ const inlineErrorSpec: OpenAPISpec = {
   },
   components: {
     responses: {
-      NotFound: { description: "Not found", content: objectWith("message") },
+      NotFound: { $ref: "#/components/responses/Missing" },
+      Missing: { description: "Missing", content: objectWith("message") },
     },
   },
 }
 
 describe("error responses with inline schemas", () => {
-  test("validate error bodies from a shared response", async () => {
+  test("validate error bodies from a chain of shared responses", async () => {
     const mod = await generateAndLoad(
       "inline-shared",
       undefined,
@@ -139,4 +140,18 @@ describe("error responses with inline schemas", () => {
     )
     expect(getThing.errors?.conflict?.safeParse({}).success).toBe(false)
   })
+})
+
+test("stop at a cycle of shared responses", () => {
+  const cyclic: OpenAPISpec = {
+    ...inlineErrorSpec,
+    components: {
+      responses: {
+        NotFound: { $ref: "#/components/responses/Loop" },
+        Loop: { $ref: "#/components/responses/NotFound" },
+      },
+    },
+  }
+
+  expect(generate(cyclic)).toContain("notFound: undefined")
 })
