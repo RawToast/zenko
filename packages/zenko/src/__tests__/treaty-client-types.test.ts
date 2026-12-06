@@ -236,6 +236,11 @@ describe("TreatyClient type inference", () => {
     expectTypeOf<ExpectedSuccess["status"]>().toEqualTypeOf<200>()
     expectTypeOf<ExpectedSuccess["data"]>().toEqualTypeOf<z.infer<typeof Pet>>()
 
+    type ExpectedNotFound = Extract<Result, { kind: "error"; specStatus: 404 }>
+    expectTypeOf<ExpectedNotFound["error"]>().toEqualTypeOf<
+      z.infer<typeof ApiError>
+    >()
+
     type ExpectedTransportError = Extract<
       Result,
       { kind: "unexpectedError"; subtype: "transport" }
