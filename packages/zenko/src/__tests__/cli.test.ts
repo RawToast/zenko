@@ -234,6 +234,41 @@ describe("CLI", () => {
     ).toContain("export const treatyRoutes = {")
   })
 
+  test.each([
+    { treaty: { output: 42 } },
+    { treaty: { output: "" } },
+    { treaty: {} },
+    { treety: { output: "api.treaty.gen.ts" } },
+    "api.treaty.gen.ts",
+  ])(
+    "rejects an invalid experimental config (%j) before generating files",
+    (experimental) => {
+      const cliPath = path.join(process.cwd(), "src/cli.ts")
+      const configDir = path.join(tempDir, "invalid-experimental-config")
+      fs.mkdirSync(configDir, { recursive: true })
+      const configPath = path.join(configDir, "zenko.config.json")
+      fs.writeFileSync(
+        configPath,
+        JSON.stringify({
+          schemas: [
+            { input: petstoreYamlPath, output: "api.gen.ts", experimental },
+          ],
+        })
+      )
+
+      const result = spawnSync(
+        "bun",
+        ["run", cliPath, "--config", configPath],
+        { encoding: "utf8" }
+      )
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain(
+        "'experimental' must be { treaty?: { output: string } }"
+      )
+      expect(fs.existsSync(path.join(configDir, "api.gen.ts"))).toBe(false)
+    }
+  )
+
   test.each(["api.treaty.gen.ts", ""])(
     "rejects the removed treatyOutput key (%j) before generating files",
     (treatyOutput) => {
