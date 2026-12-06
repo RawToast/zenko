@@ -45,6 +45,11 @@ const spec: OpenAPISpec = {
       },
     },
   },
+  components: {
+    schemas: {
+      Error: { type: "object", properties: { message: { type: "string" } } },
+    },
+  },
 }
 
 const tempDir = fs.mkdtempSync(path.join(import.meta.dir, ".generated-"))
