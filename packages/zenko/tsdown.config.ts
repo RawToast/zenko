@@ -14,9 +14,7 @@ export default defineConfig({
 
   // Generate TypeScript declaration files
   dts: {
-    compilerOptions: {
-      incremental: false,
-    },
+    generator: "tsrs",
   },
 
   // Clean dist folder before building
