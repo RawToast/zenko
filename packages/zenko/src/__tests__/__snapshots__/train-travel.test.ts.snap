@@ -119,6 +119,13 @@ export const LinksBooking = z.object({
 export type LinksBooking = z.infer<typeof LinksBooking>;
 
 // Path Functions
+const encodePathParam = (value: string) => {
+  if (value === "." || value === "..") {
+    throw new Error(\`Invalid path parameter value: "\${value}"\`)
+  }
+  return encodeURIComponent(value)
+}
+
 export const paths = {
   getStations: ({ page, limit, coordinates, search, country }: { page?: number, limit?: number, coordinates?: string, search?: string, country?: string } = {}) => {
     const params = new URLSearchParams()
@@ -172,9 +179,9 @@ export const paths = {
     return \`/bookings\${_searchParams ? \`?\${_searchParams}\` : ""}\`
   },
   createBooking: () => "/bookings",
-  getBooking: ({ bookingId }: { bookingId: string }) => \`/bookings/\${encodeURIComponent(bookingId)}\`,
-  deleteBooking: ({ bookingId }: { bookingId: string }) => \`/bookings/\${encodeURIComponent(bookingId)}\`,
-  createBookingPayment: ({ bookingId }: { bookingId: string }) => \`/bookings/\${encodeURIComponent(bookingId)}/payment\`,
+  getBooking: ({ bookingId }: { bookingId: string }) => \`/bookings/\${encodePathParam(bookingId)}\`,
+  deleteBooking: ({ bookingId }: { bookingId: string }) => \`/bookings/\${encodePathParam(bookingId)}\`,
+  createBookingPayment: ({ bookingId }: { bookingId: string }) => \`/bookings/\${encodePathParam(bookingId)}/payment\`,
   newBooking: () => "newBooking",
 } as const;
 

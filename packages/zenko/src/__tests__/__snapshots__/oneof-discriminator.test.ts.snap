@@ -92,9 +92,16 @@ export const Error = z.object({
 export type Error = z.infer<typeof Error>;
 
 // Path Functions
+const encodePathParam = (value: string) => {
+  if (value === "." || value === "..") {
+    throw new Error(\`Invalid path parameter value: "\${value}"\`)
+  }
+  return encodeURIComponent(value)
+}
+
 export const paths = {
   createPayment: () => "/payments",
-  getVehicle: ({ vehicleId }: { vehicleId: string }) => \`/vehicles/\${encodeURIComponent(vehicleId)}\`,
+  getVehicle: ({ vehicleId }: { vehicleId: string }) => \`/vehicles/\${encodePathParam(vehicleId)}\`,
 } as const;
 
 // Header Schemas

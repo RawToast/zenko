@@ -262,6 +262,17 @@ export function generateWithMetadata(
 
   // Generate path functions
   output.push("// Path Functions")
+  if (operations.some((op) => op.pathParams.length > 0)) {
+    output.push("const encodePathParam = (value: string) => {")
+    output.push('  if (value === "." || value === "..") {')
+    output.push(
+      '    throw new Error(`Invalid path parameter value: "${value}"`)'
+    )
+    output.push("  }")
+    output.push("  return encodeURIComponent(value)")
+    output.push("}")
+    output.push("")
+  }
   output.push("export const paths = {")
 
   for (const op of operations) {
@@ -319,7 +330,7 @@ export function generateWithMetadata(
 
     const pathWithParams = op.path.replace(
       /{([^}]+)}/g,
-      (_m, n) => `\${encodeURIComponent(${alias(n)})}`
+      (_m, n) => `\${encodePathParam(${alias(n)})}`
     )
 
     if (!hasQueryParams) {

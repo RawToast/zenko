@@ -37,7 +37,7 @@ describe("Non-identifier parameter handling", () => {
     expect(result).toContain('"user-id": string, "filter-name"?: string')
     expect(result).toContain("if (filterName !== undefined)")
     expect(result).toContain('params.set("filter-name", String(filterName))')
-    expect(result).toContain("return `/users/${encodeURIComponent(userId)}")
+    expect(result).toContain("return `/users/${encodePathParam(userId)}")
 
     // Should not contain invalid syntax
     expect(result).not.toContain("{ user-id, filter-name }")
@@ -80,7 +80,7 @@ describe("Non-identifier parameter handling", () => {
     // Should alias parameters starting with numbers
     expect(result).toContain('"123item": _123item')
     expect(result).toContain('"123item": string')
-    expect(result).toContain("return `/items/${encodeURIComponent(_123item)}")
+    expect(result).toContain("return `/items/${encodePathParam(_123item)}")
 
     // Should alias query parameters starting with numbers
     expect(result).toContain('"123filter": _123filter')

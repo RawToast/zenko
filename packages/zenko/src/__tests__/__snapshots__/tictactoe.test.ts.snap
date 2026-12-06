@@ -34,10 +34,17 @@ export const status = z.object({
 export type status = z.infer<typeof status>;
 
 // Path Functions
+const encodePathParam = (value: string) => {
+  if (value === "." || value === "..") {
+    throw new Error(\`Invalid path parameter value: "\${value}"\`)
+  }
+  return encodeURIComponent(value)
+}
+
 export const paths = {
   getBoard: () => "/board",
-  getSquare: ({ row, column }: { row: string, column: string }) => \`/board/\${encodeURIComponent(row)}/\${encodeURIComponent(column)}\`,
-  putSquare: ({ row, column }: { row: string, column: string }) => \`/board/\${encodeURIComponent(row)}/\${encodeURIComponent(column)}\`,
+  getSquare: ({ row, column }: { row: string, column: string }) => \`/board/\${encodePathParam(row)}/\${encodePathParam(column)}\`,
+  putSquare: ({ row, column }: { row: string, column: string }) => \`/board/\${encodePathParam(row)}/\${encodePathParam(column)}\`,
 } as const;
 
 // Header Schemas
@@ -199,10 +206,17 @@ export const status = z.object({
 export type status = z.infer<typeof status>;
 
 // Path Functions
+const encodePathParam = (value: string) => {
+  if (value === "." || value === "..") {
+    throw new Error(\`Invalid path parameter value: "\${value}"\`)
+  }
+  return encodeURIComponent(value)
+}
+
 export const paths = {
   getBoard: () => "/board",
-  getSquare: ({ row, column }: { row: string, column: string }) => \`/board/\${encodeURIComponent(row)}/\${encodeURIComponent(column)}\`,
-  putSquare: ({ row, column }: { row: string, column: string }) => \`/board/\${encodeURIComponent(row)}/\${encodeURIComponent(column)}\`,
+  getSquare: ({ row, column }: { row: string, column: string }) => \`/board/\${encodePathParam(row)}/\${encodePathParam(column)}\`,
+  putSquare: ({ row, column }: { row: string, column: string }) => \`/board/\${encodePathParam(row)}/\${encodePathParam(column)}\`,
 } as const;
 
 // Header Schemas

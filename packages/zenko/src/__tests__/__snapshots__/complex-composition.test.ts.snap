@@ -199,9 +199,16 @@ export const ContentBlock = z.discriminatedUnion("blockType", [TextBlock.merge(z
 export type ContentBlock = z.infer<typeof ContentBlock>;
 
 // Path Functions
+const encodePathParam = (value: string) => {
+  if (value === "." || value === "..") {
+    throw new Error(\`Invalid path parameter value: "\${value}"\`)
+  }
+  return encodeURIComponent(value)
+}
+
 export const paths = {
   createEntity: () => "/entities",
-  getResource: ({ resourceId }: { resourceId: string }) => \`/resources/\${encodeURIComponent(resourceId)}\`,
+  getResource: ({ resourceId }: { resourceId: string }) => \`/resources/\${encodePathParam(resourceId)}\`,
   validateData: () => "/validate",
 } as const;
 

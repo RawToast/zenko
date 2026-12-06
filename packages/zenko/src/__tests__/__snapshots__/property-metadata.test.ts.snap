@@ -78,10 +78,17 @@ export const Product = z.object({
 export type Product = z.infer<typeof Product>;
 
 // Path Functions
+const encodePathParam = (value: string) => {
+  if (value === "." || value === "..") {
+    throw new Error(\`Invalid path parameter value: "\${value}"\`)
+  }
+  return encodeURIComponent(value)
+}
+
 export const paths = {
   createUser: () => "/users",
-  getUser: ({ userId }: { userId: string }) => \`/users/\${encodeURIComponent(userId)}\`,
-  updateUser: ({ userId }: { userId: string }) => \`/users/\${encodeURIComponent(userId)}\`,
+  getUser: ({ userId }: { userId: string }) => \`/users/\${encodePathParam(userId)}\`,
+  updateUser: ({ userId }: { userId: string }) => \`/users/\${encodePathParam(userId)}\`,
   getSettings: () => "/settings",
   updateSettings: () => "/settings",
 } as const;
