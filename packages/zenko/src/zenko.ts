@@ -1,10 +1,11 @@
+import { GeneratedNames } from "./utils/generated-names"
 import { topologicalSort } from "./utils/topological-sort"
 import {
   buildSchemaNameMap,
   formatPropertyName,
   isValidJSIdentifier,
 } from "./utils/property-name"
-import { toCamelCase, capitalize } from "./utils/string-utils"
+import { toCamelCase } from "./utils/string-utils"
 import {
   toZodValueReference,
   typeKeywordToZodType,
@@ -213,17 +214,61 @@ export function generateWithMetadata(
   // Name only the schemas this client emits, so an unselected schema
   // cannot take a name from a selected one.
   const componentNames = Object.keys(spec.components?.schemas ?? {})
+  const selectedOperations = operationsFor(buildSchemaNameMap(componentNames))
   const schemasToGenerate = filtered
-    ? collectReferencedSchemas(
-        operationsFor(buildSchemaNameMap(componentNames)),
-        spec
-      )
+    ? collectReferencedSchemas(selectedOperations, spec)
     : new Set(componentNames)
-  const nameMap = buildSchemaNameMap(
-    componentNames.filter((name) => schemasToGenerate.has(name))
+  assertUniqueOperationNames(selectedOperations)
+  const names = new GeneratedNames(
+    componentNames.filter((name) => schemasToGenerate.has(name)),
+    [
+      "z",
+      "paths",
+      "headers",
+      "headerSchemas",
+      "securitySchemes",
+      "operationMetadata",
+      "encodePathParam",
+      "globalThis",
+      "String",
+      "__proto__",
+      "Number",
+      "Blob",
+      "Math",
+      "Array",
+      "Set",
+      "URLSearchParams",
+      "encodeURIComponent",
+      "RegExp",
+      ...(typesConfig.emit && typesConfig.helpers === "inline"
+        ? ["Record", "Readonly"]
+        : []),
+      ...(typesConfig.emit
+        ? [
+            "PathFn",
+            "HeaderFn",
+            "AnyHeaderFn",
+            "RequestMethod",
+            "OperationDefinition",
+            "OperationErrors",
+            "SecurityRequirement",
+          ]
+        : []),
+    ]
   )
-  const allOperations = operationsFor(nameMap)
-  assertUniqueOperationNames(allOperations)
+  const nameMap = names.schemas
+  // Claim every public operation before its derived schemas and helpers.
+  for (const op of selectedOperations) names.operation(op.operationId)
+  for (const op of selectedOperations) {
+    if (typesConfig.emit && op.source === "path") {
+      names.operationType(op.operationId, typesConfig.operationTypeSuffix)
+    }
+  }
+  const allOperations = parseOperations(spec, nameMap, {
+    names,
+    operationIds: new Set(selectedOperations.map((op) => op.operationId)),
+  })
+  schemaOptions.names = names
   // Webhooks contribute schemas, but their names are not request paths.
   const operations = allOperations.filter((op) => op.source === "path")
 
@@ -281,7 +326,7 @@ export function generateWithMetadata(
     const pathParamNames = op.pathParams.map((p) => p.name)
     const hasPathParams = pathParamNames.length > 0
     const hasQueryParams = op.queryParams.length > 0
-    const camelCaseOperationId = toCamelCase(op.operationId)
+    const camelCaseOperationId = names.operation(op.operationId)
 
     if (!hasPathParams && !hasQueryParams) {
       output.push(
@@ -393,7 +438,7 @@ export function generateWithMetadata(
   output.push("export const headerSchemas = {")
 
   for (const op of allOperations) {
-    const camelCaseOperationId = toCamelCase(op.operationId)
+    const camelCaseOperationId = names.operation(op.operationId)
     if (!op.requestHeaders || op.requestHeaders.length === 0) {
       output.push(
         `  ${formatPropertyName(camelCaseOperationId)}: z.object({}),`
@@ -424,7 +469,7 @@ export function generateWithMetadata(
   output.push("export const headers = {")
 
   for (const op of operations) {
-    const camelCaseOperationId = toCamelCase(op.operationId)
+    const camelCaseOperationId = names.operation(op.operationId)
     if (!op.requestHeaders || op.requestHeaders.length === 0) {
       output.push(
         `  ${formatPropertyName(camelCaseOperationId)}: () => ${
@@ -497,18 +542,32 @@ export function generateWithMetadata(
   }
 
   // Generate request and response types before operation types
-  generateRequestTypes(output, allOperations, spec, nameMap, schemaOptions)
-  generateResponseTypes(output, allOperations, spec, nameMap, schemaOptions)
+  generateRequestTypes(
+    output,
+    allOperations,
+    spec,
+    nameMap,
+    schemaOptions,
+    names
+  )
+  generateResponseTypes(
+    output,
+    allOperations,
+    spec,
+    nameMap,
+    schemaOptions,
+    names
+  )
 
   // Generate operation types first (needed for type annotations)
-  generateOperationTypes(output, operations, typesConfig)
+  generateOperationTypes(output, operations, typesConfig, names)
 
   // Generate operation objects
   output.push("// Operation Objects")
   for (const op of operations) {
-    const camelCaseOperationId = toCamelCase(op.operationId)
+    const camelCaseOperationId = names.operation(op.operationId)
     const typeAnnotation = typesConfig.emit
-      ? `: ${operationTypeName(camelCaseOperationId, typesConfig.operationTypeSuffix)}`
+      ? `: ${names.operationType(op.operationId, typesConfig.operationTypeSuffix)}`
       : ""
     output.push(`export const ${camelCaseOperationId}${typeAnnotation} = {`)
     output.push(`  method: "${op.method}",`)
@@ -545,7 +604,7 @@ export function generateWithMetadata(
     output.push("")
   }
 
-  generateOperationMetadata(output, operations)
+  generateOperationMetadata(output, operations, names)
 
   const result: GenerateResult = {
     output: insertStripNullableHelper(output.join("\n")),
@@ -657,17 +716,6 @@ type NormalizedTypesConfig = {
 }
 
 /**
- * Computes the operation type name for a given operationId.
- * Uses the configured suffix to avoid naming collisions with schema types.
- */
-function operationTypeName(
-  camelCaseOperationId: string,
-  suffix: string
-): string {
-  return `${capitalize(camelCaseOperationId)}${suffix}`
-}
-
-/**
  * Appends helper type import or inline type declarations to the output buffer according to the types configuration.
  *
  * @param buffer - The output string buffer to which import lines or inline type declarations will be appended.
@@ -760,16 +808,17 @@ function appendHelperTypesImport(
 function generateOperationTypes(
   buffer: string[],
   operations: Operation[],
-  config: NormalizedTypesConfig
+  config: NormalizedTypesConfig,
+  names: GeneratedNames
 ) {
   if (!config.emit) return
 
   buffer.push("// Operation Types")
 
   for (const op of operations) {
-    const camelCaseOperationId = toCamelCase(op.operationId)
-    const typeName = operationTypeName(
-      camelCaseOperationId,
+    const camelCaseOperationId = names.operation(op.operationId)
+    const typeName = names.operationType(
+      op.operationId,
       config.operationTypeSuffix
     )
     const headerType = op.requestHeaders?.length
@@ -816,12 +865,16 @@ function generateOperationTypes(
 /**
  * Emits `operationMetadata` for Treaty-style clients: method, path template, and per-status response type names.
  */
-function generateOperationMetadata(buffer: string[], operations: Operation[]) {
+function generateOperationMetadata(
+  buffer: string[],
+  operations: Operation[],
+  names: GeneratedNames
+) {
   buffer.push("// Operation Metadata")
   buffer.push("export const operationMetadata = {")
 
   for (const op of operations) {
-    const camelCaseOperationId = toCamelCase(op.operationId)
+    const camelCaseOperationId = names.operation(op.operationId)
     buffer.push(`  ${formatPropertyName(camelCaseOperationId)}: {`)
     buffer.push(`    method: ${JSON.stringify(op.method)},`)
     buffer.push(`    path: ${JSON.stringify(op.path)},`)
@@ -868,7 +921,7 @@ function buildErrorBucket(bucket?: OperationErrorMap): string {
   return `{ ${accessibleEntries.join("; ")} }`
 }
 
-const IDENTIFIER_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/
+const IDENTIFIER_PATTERN = /^[\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*$/u
 
 function wrapTypeReference(typeName?: string): string {
   if (!typeName) return "undefined"

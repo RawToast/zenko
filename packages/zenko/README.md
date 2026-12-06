@@ -244,6 +244,17 @@ const { generate } = require("zenko")
 
 ## Generated Output
 
+Generated declarations share one name registry. Component schemas take
+priority over operation exports and derived types. Collisions receive an
+underscore prefix; inline error schemas keep the existing `Body` suffix
+convention, such as `GetXNotFoundBody`. References use the allocated names,
+including operation keys in `paths`, `headers`, and `operationMetadata`.
+
+Names are deterministic for the same spec and options. When operations
+compete for a derived name, the first operation in spec order takes it.
+Reordering or filtering operations can therefore change which conflicting
+declaration is renamed. Unselected schemas and operations do not reserve names.
+
 Zenko generates three main types of code:
 
 ### 1. Zod Schemas

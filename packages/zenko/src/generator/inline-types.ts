@@ -1,3 +1,4 @@
+import type { GeneratedNames } from "../utils/generated-names"
 import {
   collectInlineRequestTypes,
   collectInlineResponseTypes,
@@ -12,9 +13,14 @@ export function generateRequestTypes(
   operations: Operation[],
   spec: OpenAPISpec,
   nameMap: Map<string, string>,
-  schemaOptions: SchemaOptions
+  schemaOptions: SchemaOptions,
+  names: GeneratedNames
 ) {
-  const requestTypesToGenerate = collectInlineRequestTypes(operations, spec)
+  const requestTypesToGenerate = collectInlineRequestTypes(
+    operations,
+    spec,
+    names
+  )
 
   if (requestTypesToGenerate.size > 0) {
     output.push("// Generated Request Types")
@@ -41,9 +47,14 @@ export function generateResponseTypes(
   operations: Operation[],
   spec: OpenAPISpec,
   nameMap: Map<string, string>,
-  schemaOptions: SchemaOptions
+  schemaOptions: SchemaOptions,
+  names: GeneratedNames
 ) {
-  const responseTypesToGenerate = collectInlineResponseTypes(operations, spec)
+  const responseTypesToGenerate = collectInlineResponseTypes(
+    operations,
+    spec,
+    names
+  )
 
   if (responseTypesToGenerate.size > 0) {
     output.push("// Generated Response Types")

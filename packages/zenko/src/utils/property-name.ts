@@ -159,7 +159,7 @@ const reservedSchemaNames = new Set([
   "z",
 ])
 
-function isUsableSchemaName(name: string): boolean {
+export function isUsableSchemaName(name: string): boolean {
   return (
     /^[\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*$/u.test(name) &&
     !reservedSchemaNames.has(name)
@@ -173,16 +173,23 @@ function isUsableSchemaName(name: string): boolean {
  * invalid characters replaced with `_` and get `_` prefixes until they are
  * usable and unique.
  */
-export function buildSchemaNameMap(names: string[]): Map<string, string> {
+export function buildSchemaNameMap(
+  names: string[],
+  reservedNames: Iterable<string> = []
+): Map<string, string> {
   const nameMap = new Map<string, string>()
-  const taken = new Set<string>()
+  const taken = new Set(reservedNames)
   const claim = (name: string, identifier: string) => {
     nameMap.set(name, identifier)
     taken.add(identifier)
   }
 
   for (const name of names) {
-    if (isUsableSchemaName(name) && toCamelCase(name) === name) {
+    if (
+      isUsableSchemaName(name) &&
+      toCamelCase(name) === name &&
+      !taken.has(name)
+    ) {
       claim(name, name)
     }
   }

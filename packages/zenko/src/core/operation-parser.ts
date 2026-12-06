@@ -1,5 +1,6 @@
+import { GeneratedNames } from "../utils/generated-names"
 import { extractRefName } from "../utils/topological-sort"
-import { toCamelCase, capitalize } from "../utils/string-utils"
+import { capitalize } from "../utils/string-utils"
 import { isErrorStatus, mapStatusToIdentifier } from "../utils/http-status"
 import {
   findContentType,
@@ -32,9 +33,11 @@ export type ParsedOperation = Operation & {
  */
 export function parseOperations(
   spec: OpenAPISpec,
-  nameMap?: Map<string, string>
+  nameMap?: Map<string, string>,
+  options: { names?: GeneratedNames; operationIds?: Set<string> } = {}
 ): ParsedOperation[] {
   const operations: ParsedOperation[] = []
+  const names = options.names ?? new GeneratedNames([], nameMap?.values() ?? [])
 
   if (spec.paths) {
     for (const [path, pathItem] of Object.entries(spec.paths)) {
@@ -43,8 +46,15 @@ export function parseOperations(
         if (!isRequestMethod(normalizedMethod)) continue
         if (!(operation as { operationId?: string }).operationId) continue
 
+        if (
+          options.operationIds &&
+          !options.operationIds.has(
+            (operation as { operationId: string }).operationId
+          )
+        )
+          continue
         const pathParams = extractPathParams(path)
-        const requestType = getRequestType(operation, nameMap)
+        const requestType = getRequestType(operation, nameMap, names)
         const {
           successResponse,
           errors,
@@ -55,7 +65,8 @@ export function parseOperations(
         } = getResponseTypes(
           operation,
           (operation as { operationId: string }).operationId,
-          nameMap
+          nameMap,
+          names
         )
         const resolvedParameters = collectParameters(pathItem, operation, spec)
         const requestHeaders = getRequestHeaders(resolvedParameters)
@@ -91,8 +102,15 @@ export function parseOperations(
         if (!(operation as { operationId?: string }).operationId) continue
 
         const path = webhookName
+        if (
+          options.operationIds &&
+          !options.operationIds.has(
+            (operation as { operationId: string }).operationId
+          )
+        )
+          continue
         const pathParams = extractPathParams(path)
-        const requestType = getRequestType(operation, nameMap)
+        const requestType = getRequestType(operation, nameMap, names)
         const {
           successResponse,
           errors,
@@ -103,7 +121,8 @@ export function parseOperations(
         } = getResponseTypes(
           operation,
           (operation as { operationId: string }).operationId,
-          nameMap
+          nameMap,
+          names
         )
         const resolvedParameters = collectParameters(
           webhookItem,
@@ -194,7 +213,8 @@ function extractPathParams(path: string): PathParam[] {
  */
 function getRequestType(
   operation: any,
-  nameMap?: Map<string, string>
+  nameMap: Map<string, string> | undefined,
+  names: GeneratedNames
 ): string | undefined {
   const requestBodySchema = getRequestBodySchema(operation)
   if (!requestBodySchema) return undefined
@@ -204,7 +224,7 @@ function getRequestType(
     return nameMap?.get(refName) || refName
   }
 
-  const typeName = `${capitalize(toCamelCase(operation.operationId))}Request`
+  const typeName = names.inline(operation.operationId, "Request")
   return typeName
 }
 
@@ -244,7 +264,8 @@ function getRequestBodySchema(operation: any): any | undefined {
 function getResponseTypes(
   operation: any,
   operationId: string,
-  nameMap?: Map<string, string>
+  nameMap: Map<string, string> | undefined,
+  names: GeneratedNames
 ): {
   successResponse?: string
   errors?: OperationErrorGroup
@@ -303,13 +324,15 @@ function getResponseTypes(
   const successResponse = selectSuccessResponse(
     successCodes,
     operationId,
-    nameMap
+    nameMap,
+    names
   )
-  const taken = new Set(nameMap?.values())
   const inlineErrorTypes: Record<string, unknown> = {}
   const errorTypes = errorEntries.map(({ code, schema }) => {
-    let fallbackName = `${capitalize(toCamelCase(operationId))}${capitalize(mapStatusToIdentifier(code))}`
-    while (taken.has(fallbackName)) fallbackName = `${fallbackName}Body`
+    const fallbackName = names.inlineError(
+      operationId,
+      capitalize(mapStatusToIdentifier(code))
+    )
     const typeName = resolveResponseType(schema, fallbackName, nameMap)
     if (typeName === fallbackName) inlineErrorTypes[typeName] = schema
     return { code, typeName }
@@ -325,7 +348,8 @@ function getResponseTypes(
   const successResponses = buildSuccessResponsesMap(
     successCodes,
     operationId,
-    nameMap
+    nameMap,
+    names
   )
   const errorResponses = errorTypes.length
     ? Object.fromEntries(
@@ -358,7 +382,8 @@ function buildErrorStatusKeys(
 function buildSuccessResponsesMap(
   successCodes: Map<string, unknown>,
   operationId: string,
-  nameMap?: Map<string, string>
+  nameMap: Map<string, string> | undefined,
+  names: GeneratedNames
 ): OperationResponseMap | undefined {
   if (successCodes.size === 0) return undefined
 
@@ -369,7 +394,7 @@ function buildSuccessResponsesMap(
     } else {
       map[code] = resolveResponseType(
         schema,
-        `${capitalize(toCamelCase(operationId))}Status${code}`,
+        names.inline(operationId, `Status${code}`),
         nameMap
       )
     }
@@ -380,7 +405,8 @@ function buildSuccessResponsesMap(
 function selectSuccessResponse(
   responses: Map<string, any>,
   operationId: string,
-  nameMap?: Map<string, string>
+  nameMap: Map<string, string> | undefined,
+  names: GeneratedNames
 ): string | undefined {
   if (responses.size === 0) return undefined
 
@@ -393,7 +419,7 @@ function selectSuccessResponse(
       }
       return resolveResponseType(
         schema,
-        `${capitalize(toCamelCase(operationId))}Response`,
+        names.inline(operationId, "Response"),
         nameMap
       )
     }
@@ -408,7 +434,7 @@ function selectSuccessResponse(
 
   return resolveResponseType(
     firstSchema,
-    `${capitalize(toCamelCase(operationId))}Response`,
+    names.inline(operationId, "Response"),
     nameMap
   )
 }

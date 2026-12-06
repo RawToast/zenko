@@ -1,4 +1,4 @@
-import { toCamelCase, capitalize } from "./string-utils"
+import { GeneratedNames } from "./generated-names"
 import { findContentType, normalizeResponseSchema } from "./schema-utils"
 import {
   buildOperationLookup,
@@ -36,7 +36,8 @@ type OpenAPISchema = {
  */
 export function collectInlineRequestTypes(
   operations: Operation[],
-  spec: OperationLookupSpec
+  spec: OperationLookupSpec,
+  names = new GeneratedNames([], [])
 ): Map<string, any> {
   const requestTypesToGenerate = new Map<string, any>()
 
@@ -55,7 +56,7 @@ export function collectInlineRequestTypes(
       const schema = findRequestBodySchema(content)
       if (!schema) continue
 
-      const typeName = `${capitalize(toCamelCase(op.operationId))}Request`
+      const typeName = names.inline(op.operationId, "Request")
 
       // Generate if it's not a simple $ref (those are already handled)
       // This includes allOf, oneOf, anyOf, and complex inline schemas
@@ -100,7 +101,8 @@ function findRequestBodySchema(
  */
 export function collectInlineResponseTypes(
   operations: Operation[],
-  spec: OperationLookupSpec
+  spec: OperationLookupSpec,
+  names = new GeneratedNames([], [])
 ): Map<string, any> {
   const responseTypesToGenerate = new Map<string, any>()
 
@@ -122,7 +124,7 @@ export function collectInlineResponseTypes(
         const schema = normalizeResponseSchema(contentType, rawSchema)
         if (!schema) continue
 
-        const typeName = `${capitalize(toCamelCase(op.operationId))}Response`
+        const typeName = names.inline(op.operationId, "Response")
 
         // Generate if it's not a simple $ref (those are already handled)
         // This includes allOf, oneOf, anyOf, and complex inline schemas
