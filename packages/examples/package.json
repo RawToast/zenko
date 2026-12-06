@@ -12,9 +12,9 @@
   },
   "dependencies": {
     "@effect/platform": "0.97.2",
-    "@effect/platform-node": "4.2.0",
+    "@effect/platform-node": "0.108.1",
     "axios": "1.22.0",
-    "effect": "4.2.0",
+    "effect": "3.22.5",
     "undici": "8.14.0",
     "zod": "4.6.7"
   },
