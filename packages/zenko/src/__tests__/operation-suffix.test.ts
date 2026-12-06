@@ -71,7 +71,7 @@ describe("operationTypeSuffix", () => {
   })
 
   describe("naming collision avoidance", () => {
-    test("fireblocks spec: default suffix causes GetTransactionOperation collision", () => {
+    test("fireblocks spec: default suffix avoids GetTransactionOperation collision", () => {
       const fireblocksSpec = loadOpenAPISpec(fireblocksV2YamlPath)
       const result = generate(fireblocksSpec, {
         operationIds: ["getTransaction"],
@@ -80,7 +80,13 @@ describe("operationTypeSuffix", () => {
       const typeMatches =
         result.match(/export type GetTransactionOperation/g) || []
 
-      expect(typeMatches.length).toBe(2)
+      expect(typeMatches.length).toBe(1)
+      expect(result).toContain(
+        "export type _GetTransactionOperation = OperationDefinition<"
+      )
+      expect(result).toContain(
+        "export const getTransaction: _GetTransactionOperation ="
+      )
       expect(result).toContain("export const GetTransactionOperation =")
     })
 

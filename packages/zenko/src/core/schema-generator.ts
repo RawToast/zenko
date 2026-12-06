@@ -1,8 +1,10 @@
+import type { GeneratedNames } from "../utils/generated-names"
 import { extractRefName } from "../utils/topological-sort"
 import { formatPropertyName } from "../utils/property-name"
 import { legacyEnumString } from "../utils/schema-utils"
 
 export type SchemaOptions = {
+  names?: GeneratedNames
   strictDates: boolean
   strictNumeric: boolean
   dateTimeOffset: boolean | string[]
@@ -71,6 +73,7 @@ export function generateZodSchema(
     (knownValues.length > 0 || enumValues.length === 0) &&
     isOpenEnum(name, options.openEnums)
   ) {
+    const knownName = options.names?.enumKnown(name) ?? `${name}Known`
     const p = escapeTemplateText(options.openEnumPrefix)
     // 0.2.1 matched every member by its string form; numbers and booleans
     // now also match as themselves.
@@ -88,12 +91,12 @@ export function generateZodSchema(
     // put them.
     const openEnum =
       members.length > 0
-        ? `z.union([\n  z.enum(${name}Known),\n  ${unknownString},\n${members.map((member) => `  ${member},\n`).join("")}])`
-        : `z.enum(${name}Known).or(\n  ${unknownString}\n)`
+        ? `z.union([\n  z.enum(${knownName}),\n  ${unknownString},\n${members.map((member) => `  ${member},\n`).join("")}])`
+        : `z.enum(${knownName}).or(\n  ${unknownString}\n)`
     const acceptsNull = isNullableSchema(schema) || enumValues.includes(null)
     const zodType = acceptsNull ? `${openEnum}.nullable()` : openEnum
     recordNullability(name, zodType, options)
-    return `const ${name}Known = [${known}] as const;\nexport const ${name} = ${zodType};`
+    return `const ${knownName} = [${known}] as const;\nexport const ${name} = ${zodType};`
   }
 
   const zodType = applyNullable(
