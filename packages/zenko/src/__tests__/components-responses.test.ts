@@ -26,10 +26,11 @@ afterAll(() => {
 
 async function generateAndLoad(
   name: string,
-  options?: GenerateOptions
+  options?: GenerateOptions,
+  source: OpenAPISpec = spec
 ): Promise<GeneratedModule> {
   const file = path.join(tempDir, `${name}.ts`)
-  fs.writeFileSync(file, generate(spec, options))
+  fs.writeFileSync(file, generate(source, options))
   return (await import(file)) as GeneratedModule
 }
 
@@ -67,5 +68,75 @@ describe("errors declared through #/components/responses", () => {
     const before = JSON.stringify(spec)
     generate(spec)
     expect(JSON.stringify(spec)).toBe(before)
+  })
+})
+
+const objectWith = (property: string) => ({
+  "application/json": {
+    schema: {
+      type: "object",
+      required: [property],
+      properties: { [property]: { type: "string" } },
+    },
+  },
+})
+
+const inlineErrorSpec: OpenAPISpec = {
+  openapi: "3.1.0",
+  info: { title: "Inline errors", version: "1.0.0" },
+  paths: {
+    "/things/{thingId}": {
+      get: {
+        operationId: "getThing",
+        parameters: [
+          {
+            name: "thingId",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        responses: {
+          "204": { description: "No content" },
+          "404": { $ref: "#/components/responses/NotFound" },
+          "409": { description: "Conflict", content: objectWith("reason") },
+        },
+      },
+    },
+  },
+  components: {
+    responses: {
+      NotFound: { description: "Not found", content: objectWith("message") },
+    },
+  },
+}
+
+describe("error responses with inline schemas", () => {
+  test("validate error bodies from a shared response", async () => {
+    const mod = await generateAndLoad(
+      "inline-shared",
+      undefined,
+      inlineErrorSpec
+    )
+    const getThing = mod.getThing as GeneratedOperation
+
+    expect(getThing.errors?.notFound?.safeParse({ message: "x" }).success).toBe(
+      true
+    )
+    expect(getThing.errors?.notFound?.safeParse({}).success).toBe(false)
+  })
+
+  test("validate error bodies declared on the operation", async () => {
+    const mod = await generateAndLoad(
+      "inline-local",
+      undefined,
+      inlineErrorSpec
+    )
+    const getThing = mod.getThing as GeneratedOperation
+
+    expect(getThing.errors?.conflict?.safeParse({ reason: "x" }).success).toBe(
+      true
+    )
+    expect(getThing.errors?.conflict?.safeParse({}).success).toBe(false)
   })
 })
