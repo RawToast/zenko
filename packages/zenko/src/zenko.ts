@@ -319,7 +319,7 @@ export function generateWithMetadata(
 
     const pathWithParams = op.path.replace(
       /{([^}]+)}/g,
-      (_m, n) => `\${${alias(n)}}`
+      (_m, n) => `\${encodeURIComponent(${alias(n)})}`
     )
 
     if (!hasQueryParams) {

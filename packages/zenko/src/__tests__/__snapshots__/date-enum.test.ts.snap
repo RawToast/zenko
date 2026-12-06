@@ -39,7 +39,7 @@ export type CreateSomethingErrorResponse = z.infer<typeof CreateSomethingErrorRe
 
 // Path Functions
 export const paths = {
-  createSomething: ({ someId }: { someId: string }) => \`/my-service/\${someId}/create\`,
+  createSomething: ({ someId }: { someId: string }) => \`/my-service/\${encodeURIComponent(someId)}/create\`,
 } as const;
 
 // Header Schemas
@@ -124,7 +124,7 @@ export type CreateSomethingErrorResponse = z.infer<typeof CreateSomethingErrorRe
 
 // Path Functions
 export const paths = {
-  createSomething: ({ someId }: { someId: string }) => \`/my-service/\${someId}/create\`,
+  createSomething: ({ someId }: { someId: string }) => \`/my-service/\${encodeURIComponent(someId)}/create\`,
 } as const;
 
 // Header Schemas
@@ -215,7 +215,7 @@ export type CreateSomethingErrorResponse = z.infer<typeof CreateSomethingErrorRe
 
 // Path Functions
 export const paths = {
-  createSomething: ({ someId }: { someId: string }) => \`/my-service/\${someId}/create\`,
+  createSomething: ({ someId }: { someId: string }) => \`/my-service/\${encodeURIComponent(someId)}/create\`,
 } as const;
 
 // Header Schemas

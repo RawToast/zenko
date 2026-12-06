@@ -201,7 +201,7 @@ export type ContentBlock = z.infer<typeof ContentBlock>;
 // Path Functions
 export const paths = {
   createEntity: () => "/entities",
-  getResource: ({ resourceId }: { resourceId: string }) => \`/resources/\${resourceId}\`,
+  getResource: ({ resourceId }: { resourceId: string }) => \`/resources/\${encodeURIComponent(resourceId)}\`,
   validateData: () => "/validate",
 } as const;
 

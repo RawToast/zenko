@@ -36,8 +36,8 @@ export type status = z.infer<typeof status>;
 // Path Functions
 export const paths = {
   getBoard: () => "/board",
-  getSquare: ({ row, column }: { row: string, column: string }) => \`/board/\${row}/\${column}\`,
-  putSquare: ({ row, column }: { row: string, column: string }) => \`/board/\${row}/\${column}\`,
+  getSquare: ({ row, column }: { row: string, column: string }) => \`/board/\${encodeURIComponent(row)}/\${encodeURIComponent(column)}\`,
+  putSquare: ({ row, column }: { row: string, column: string }) => \`/board/\${encodeURIComponent(row)}/\${encodeURIComponent(column)}\`,
 } as const;
 
 // Header Schemas

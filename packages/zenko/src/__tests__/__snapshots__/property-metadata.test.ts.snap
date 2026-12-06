@@ -80,8 +80,8 @@ export type Product = z.infer<typeof Product>;
 // Path Functions
 export const paths = {
   createUser: () => "/users",
-  getUser: ({ userId }: { userId: string }) => \`/users/\${userId}\`,
-  updateUser: ({ userId }: { userId: string }) => \`/users/\${userId}\`,
+  getUser: ({ userId }: { userId: string }) => \`/users/\${encodeURIComponent(userId)}\`,
+  updateUser: ({ userId }: { userId: string }) => \`/users/\${encodeURIComponent(userId)}\`,
   getSettings: () => "/settings",
   updateSettings: () => "/settings",
 } as const;

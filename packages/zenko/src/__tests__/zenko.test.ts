@@ -177,7 +177,7 @@ describe("generate", () => {
         'if (tags !== undefined) {\n      for (const value of tags) {\n        params.append("tags", String(value))\n      }\n    }'
       )
       expect(result).toContain(
-        'return `/search/${collection}${_searchParams ? `?${_searchParams}` : ""}`'
+        'return `/search/${encodeURIComponent(collection)}${_searchParams ? `?${_searchParams}` : ""}`'
       )
     })
   })

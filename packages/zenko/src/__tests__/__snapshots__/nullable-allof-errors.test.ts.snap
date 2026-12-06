@@ -71,8 +71,8 @@ export const paths = {
     const _searchParams = params.toString()
     return \`/records\${_searchParams ? \`?\${_searchParams}\` : ""}\`
   },
-  getRecord: ({ id }: { id: string }) => \`/records/\${id}\`,
-  updateRecordStatus: ({ id }: { id: string }) => \`/records/\${id}/status\`,
+  getRecord: ({ id }: { id: string }) => \`/records/\${encodeURIComponent(id)}\`,
+  updateRecordStatus: ({ id }: { id: string }) => \`/records/\${encodeURIComponent(id)}/status\`,
 } as const;
 
 // Header Schemas

@@ -172,9 +172,9 @@ export const paths = {
     return \`/bookings\${_searchParams ? \`?\${_searchParams}\` : ""}\`
   },
   createBooking: () => "/bookings",
-  getBooking: ({ bookingId }: { bookingId: string }) => \`/bookings/\${bookingId}\`,
-  deleteBooking: ({ bookingId }: { bookingId: string }) => \`/bookings/\${bookingId}\`,
-  createBookingPayment: ({ bookingId }: { bookingId: string }) => \`/bookings/\${bookingId}/payment\`,
+  getBooking: ({ bookingId }: { bookingId: string }) => \`/bookings/\${encodeURIComponent(bookingId)}\`,
+  deleteBooking: ({ bookingId }: { bookingId: string }) => \`/bookings/\${encodeURIComponent(bookingId)}\`,
+  createBookingPayment: ({ bookingId }: { bookingId: string }) => \`/bookings/\${encodeURIComponent(bookingId)}/payment\`,
   newBooking: () => "newBooking",
 } as const;
 

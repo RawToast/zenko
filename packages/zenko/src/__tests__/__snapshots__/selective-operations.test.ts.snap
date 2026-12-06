@@ -35,7 +35,7 @@ export const paths = {
     const _searchParams = params.toString()
     return \`/pets\${_searchParams ? \`?\${_searchParams}\` : ""}\`
   },
-  showPetById: ({ petId }: { petId: string }) => \`/pets/\${petId}\`,
+  showPetById: ({ petId }: { petId: string }) => \`/pets/\${encodeURIComponent(petId)}\`,
 } as const;
 
 // Header Schemas

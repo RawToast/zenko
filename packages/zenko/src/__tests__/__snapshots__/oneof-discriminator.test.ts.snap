@@ -94,7 +94,7 @@ export type Error = z.infer<typeof Error>;
 // Path Functions
 export const paths = {
   createPayment: () => "/payments",
-  getVehicle: ({ vehicleId }: { vehicleId: string }) => \`/vehicles/\${vehicleId}\`,
+  getVehicle: ({ vehicleId }: { vehicleId: string }) => \`/vehicles/\${encodeURIComponent(vehicleId)}\`,
 } as const;
 
 // Header Schemas

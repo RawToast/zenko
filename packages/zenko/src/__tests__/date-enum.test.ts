@@ -105,7 +105,9 @@ describe("DateEnum", () => {
     expect(result).toContain(
       "createSomething: ({ someId }: { someId: string }) =>"
     )
-    expect(result).toContain("`/my-service/${someId}/create`")
+    expect(result).toContain(
+      "`/my-service/${encodeURIComponent(someId)}/create`"
+    )
   })
 
   test("generates operation objects with correct properties", () => {
