@@ -41,7 +41,9 @@ describe("Train Travel", () => {
     expect(result).toContain("export const getBooking:")
     expect(result).toContain("export const deleteBooking:")
     expect(result).toContain("export const createBookingPayment:")
-    // Note: newBooking is missing - this is a bug
+    // Webhooks retain schemas but are not callable client operations.
+    expect(result).not.toContain("export const newBooking:")
+    expect(result).toContain("export const NewBookingRequest =")
 
     // Should generate valid path function names
     expect(result).toContain("getStations:")
