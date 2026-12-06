@@ -22,8 +22,12 @@
       "outputs": ["dist/**"],
       "inputs": ["**/*.{ts,tsx}", "tsconfig.json"]
     },
-    "//#lint": {},
-    "//#lint:check": {},
+    "//#lint": {
+      "dependsOn": ["@zenko/examples#codegen"]
+    },
+    "//#lint:check": {
+      "dependsOn": ["@zenko/examples#codegen"]
+    },
     "//#format": {},
     "//#format:check": {},
     "check-types": {
