@@ -40,7 +40,7 @@ export type CreateSomethingErrorResponse = z.infer<typeof CreateSomethingErrorRe
 // Path Functions
 const encodePathParam = (value: string) => {
   if (value === "." || value === "..") {
-    throw new Error(\`Invalid path parameter value: "\${value}"\`)
+    throw new globalThis.Error(\`Invalid path parameter value: "\${value}"\`)
   }
   return encodeURIComponent(value)
 }
@@ -132,7 +132,7 @@ export type CreateSomethingErrorResponse = z.infer<typeof CreateSomethingErrorRe
 // Path Functions
 const encodePathParam = (value: string) => {
   if (value === "." || value === "..") {
-    throw new Error(\`Invalid path parameter value: "\${value}"\`)
+    throw new globalThis.Error(\`Invalid path parameter value: "\${value}"\`)
   }
   return encodeURIComponent(value)
 }
@@ -230,7 +230,7 @@ export type CreateSomethingErrorResponse = z.infer<typeof CreateSomethingErrorRe
 // Path Functions
 const encodePathParam = (value: string) => {
   if (value === "." || value === "..") {
-    throw new Error(\`Invalid path parameter value: "\${value}"\`)
+    throw new globalThis.Error(\`Invalid path parameter value: "\${value}"\`)
   }
   return encodeURIComponent(value)
 }

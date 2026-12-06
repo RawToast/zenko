@@ -64,7 +64,7 @@ export type RecordListResponse = z.infer<typeof RecordListResponse>;
 // Path Functions
 const encodePathParam = (value: string) => {
   if (value === "." || value === "..") {
-    throw new Error(\`Invalid path parameter value: "\${value}"\`)
+    throw new globalThis.Error(\`Invalid path parameter value: "\${value}"\`)
   }
   return encodeURIComponent(value)
 }

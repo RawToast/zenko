@@ -266,7 +266,7 @@ export function generateWithMetadata(
     output.push("const encodePathParam = (value: string) => {")
     output.push('  if (value === "." || value === "..") {')
     output.push(
-      '    throw new Error(`Invalid path parameter value: "${value}"`)'
+      '    throw new globalThis.Error(`Invalid path parameter value: "${value}"`)'
     )
     output.push("  }")
     output.push("  return encodeURIComponent(value)")
