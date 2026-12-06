@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, mock } from "bun:test"
-import type { TreatyErrorResult } from "zenko/treaty"
-import { TreatySuccess } from "zenko/treaty"
+import type { TreatyErrorResult, TreatySuccess } from "zenko/treaty"
 import { createClient } from "~/schema/auth-api.treaty.gen"
 
 describe("Auth API treaty client (fetch)", () => {
