@@ -974,6 +974,40 @@ describe("inline specs", () => {
     expect(Holder?.safeParse({})).toEqual({ success: true, data: {} })
   })
 
+  test("an allOf reads a referenced part's defaults from that component", async () => {
+    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+    const empty = { type: "object", properties: {} }
+    const file = generateInline("allof-ref-default", {
+      A: {
+        type: "object",
+        properties: {
+          x: { type: "string", default: "x" },
+          inner: { allOf: [ref("Leaf")], default: {} },
+        },
+      },
+      Leaf: {
+        type: "object",
+        properties: { y: { type: "string", default: "y" } },
+      },
+      B: {
+        type: "object",
+        properties: {
+          one: { allOf: [ref("A")], default: {} },
+          two: { allOf: [ref("A"), empty], default: {} },
+          kept: { allOf: [ref("A"), empty], default: { x: "x" } },
+        },
+      },
+    })
+    expectTypecheck(file)
+    const { B } = await load(file)
+    // `A` applies its default for `x`, so `{}` lacks a key its output requires
+    // and is dropped. `inner` drops its own default, so it stays optional.
+    expect(B?.safeParse({})).toEqual({
+      success: true,
+      data: { kept: { x: "x" } },
+    })
+  })
+
   test("Swagger 2 x-nullable accepts null", async () => {
     const file = path.join(tempDir, "swagger-x-nullable.ts")
     const swagger = {

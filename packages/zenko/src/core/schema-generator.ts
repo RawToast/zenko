@@ -1332,6 +1332,15 @@ type DefaultContext = {
   seenRefs?: ReadonlySet<string>
 }
 
+/** The context for checking a component, whose emission built its schemas. */
+function refContext(refName: string, context: DefaultContext): DefaultContext {
+  return {
+    ...context,
+    component: context.nameMap?.get(refName) ?? refName,
+    seenRefs: new Set(context.seenRefs).add(refName),
+  }
+}
+
 /**
  * Whether the validator generated for an inline `schema` certainly rejects
  * `value`. Follows the generator's keyword precedence and answers false
@@ -1355,11 +1364,12 @@ function rejectsValue(
     const refName = extractRefName(schema.$ref)
     const target = context.schemaRegistry?.[refName]
     if (!isJsonObject(target) || context.seenRefs?.has(refName)) return false
-    return namedRejectsValue(refName, target, value, {
-      ...context,
-      component: context.nameMap?.get(refName) ?? refName,
-      seenRefs: new Set(context.seenRefs).add(refName),
-    })
+    return namedRejectsValue(
+      refName,
+      target,
+      value,
+      refContext(refName, context)
+    )
   }
   if (schema.const !== undefined) return !sameJsonValue(schema.const, value)
   if (Array.isArray(schema.enum)) return !enumIncludes(schema.enum, value)
@@ -1498,8 +1508,11 @@ function allOfRejectsValue(
     context.schemaRegistry
   )
   for (const key of extraRequired) mergedRequired.add(key)
-  const objects: { properties: Record<string, any>; required: Set<string> }[] =
-    []
+  const objects: {
+    properties: Record<string, any>
+    required: Set<string>
+    context: DefaultContext
+  }[] = []
   for (const part of parts) {
     const source = resolveRefSchema(part, context.schemaRegistry)
     const plainObject =
@@ -1509,31 +1522,53 @@ function allOfRejectsValue(
         (key) => source[key] !== undefined
       )
     if (!plainObject) return false
+    // A referenced part's properties were built when its component was.
+    const refName = part.$ref ? extractRefName(part.$ref) : undefined
     objects.push({
       properties: source.properties ?? {},
-      required: part.$ref
-        ? namedRequired(extractRefName(part.$ref), source, context)
+      required: refName
+        ? namedRequired(refName, source, context)
         : mergedRequired,
+      context: refName ? refContext(refName, context) : context,
     })
   }
   if (
     readBuild(context.options.mergedAllOfs, schema, context.component) === false
   ) {
     return objects.some((part) =>
-      objectRejectsValue(part.properties, part.required, value, context)
+      Object.entries(part.properties).some(([key, propSchema]) =>
+        propertyRejectsValue(
+          key,
+          propSchema,
+          part.required,
+          value,
+          part.context
+        )
+      )
     )
   }
 
-  const properties: Record<string, unknown> = {}
+  const properties = new Map<
+    string,
+    { schema: unknown; context: DefaultContext }
+  >()
   const required = new Set<string>()
   for (const part of objects) {
     for (const [key, propSchema] of Object.entries(part.properties)) {
-      properties[key] = propSchema
+      properties.set(key, { schema: propSchema, context: part.context })
       if (part.required.has(key)) required.add(key)
       else required.delete(key)
     }
   }
-  return objectRejectsValue(properties, required, value, context)
+  return [...properties].some(([key, property]) =>
+    propertyRejectsValue(
+      key,
+      property.schema,
+      required,
+      value,
+      property.context
+    )
+  )
 }
 
 /** Required names of a component object, including its discriminator. */
@@ -1560,24 +1595,35 @@ function objectRejectsValue(
   context: DefaultContext
 ): boolean {
   if (!isJsonObject(value)) return true
-  const nullish = context.options.optionalType === "nullish"
-  return Object.entries(properties).some(([key, propSchema]) => {
-    if (Object.hasOwn(value, key)) {
-      if (value[key] === null && nullish && !required.has(key)) return false
-      return rejectsValue(propSchema, value[key], context)
-    }
-    if (required.has(key)) return true
-    // An applied property default makes the key required in the output type.
-    // A child not emitted yet sits behind `z.lazy`, which TypeScript does not
-    // check.
-    return (
-      readBuild(
-        context.options.appliedDefaults,
-        propSchema,
-        context.component
-      ) === true
-    )
-  })
+  return Object.entries(properties).some(([key, propSchema]) =>
+    propertyRejectsValue(key, propSchema, required, value, context)
+  )
+}
+
+function propertyRejectsValue(
+  key: string,
+  propSchema: unknown,
+  required: Set<string>,
+  value: Record<string, unknown>,
+  context: DefaultContext
+): boolean {
+  if (Object.hasOwn(value, key)) {
+    const nullish = context.options.optionalType === "nullish"
+    if (value[key] === null && nullish && !required.has(key)) return false
+    return rejectsValue(propSchema, value[key], context)
+  }
+  if (required.has(key)) return true
+  // An applied property default makes the key required in the output type.
+  // A child not emitted yet sits behind `z.lazy`, which TypeScript does not
+  // check.
+  return (
+    isJsonObject(propSchema) &&
+    readBuild(
+      context.options.appliedDefaults,
+      propSchema,
+      context.component
+    ) === true
+  )
 }
 
 function arrayRejectsValue(
