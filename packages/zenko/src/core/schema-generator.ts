@@ -21,9 +21,35 @@ export type SchemaOptions = {
   /** Known null acceptance for named validators already emitted. */
   schemaNullAcceptance?: Map<string, boolean>
   /** Whether each property schema emitted so far got its `.default(...)`. */
-  appliedDefaults?: WeakMap<object, boolean>
+  appliedDefaults?: BuildRecord
   /** Whether each allOf emitted so far was merged (true) or intersected. */
-  mergedAllOfs?: WeakMap<object, boolean>
+  mergedAllOfs?: BuildRecord
+}
+
+/**
+ * Decisions made while emitting a schema object, keyed by the component
+ * being emitted, since one object can be shared and built differently.
+ */
+export type BuildRecord = WeakMap<object, Map<string, boolean>>
+
+function recordBuild(
+  record: BuildRecord | undefined,
+  schema: object,
+  component: string | undefined,
+  decision: boolean
+): void {
+  if (!record) return
+  const byComponent = record.get(schema) ?? new Map<string, boolean>()
+  byComponent.set(component ?? "", decision)
+  record.set(schema, byComponent)
+}
+
+function readBuild(
+  record: BuildRecord | undefined,
+  schema: object,
+  component: string | undefined
+): boolean | undefined {
+  return record?.get(schema)?.get(component ?? "")
 }
 
 // Unresolved references and validators selected at runtime have unknown acceptance.
@@ -376,7 +402,12 @@ function buildAllOf(
 
   const [first, ...rest] = expressions
   const merges = expressions.every((part) => part.mergeableObject)
-  options.mergedAllOfs?.set(schema, rest.length === 0 || merges)
+  recordBuild(
+    options.mergedAllOfs,
+    schema,
+    currentSchemaName,
+    rest.length === 0 || merges
+  )
   if (!first) return zodBuild("z.object({})", false, true)
   if (rest.length === 0) {
     return ownNullable && mayBeNullable(parts[0], schemaRegistry)
@@ -1128,7 +1159,12 @@ function buildZodObjectExpr(
             withOptional,
             propSchema as any,
             options.optionalType === "nullish" || baseExpr.acceptsNull === true,
-            { options, nameMap, schemaRegistry }
+            {
+              options,
+              nameMap,
+              schemaRegistry,
+              component: currentSchemaName,
+            }
           )
         : withOptional
     const finalType = isRequired ? baseType : withDefault
@@ -1276,7 +1312,12 @@ function applyDefaultModifier(
     schema.default === null
       ? !acceptsNull
       : rejectsValue(schema, schema.default, context)
-  context.options.appliedDefaults?.set(schema, !rejected)
+  recordBuild(
+    context.options.appliedDefaults,
+    schema,
+    context.component,
+    !rejected
+  )
   if (rejected) return zodType
 
   return `${zodType}.default(${JSON.stringify(schema.default)})`
@@ -1286,6 +1327,8 @@ type DefaultContext = {
   options: SchemaOptions
   nameMap?: Map<string, string>
   schemaRegistry?: Record<string, unknown>
+  /** The component whose emission built the schemas being checked. */
+  component?: string
   seenRefs?: ReadonlySet<string>
 }
 
@@ -1314,6 +1357,7 @@ function rejectsValue(
     if (!isJsonObject(target) || context.seenRefs?.has(refName)) return false
     return namedRejectsValue(refName, target, value, {
       ...context,
+      component: context.nameMap?.get(refName) ?? refName,
       seenRefs: new Set(context.seenRefs).add(refName),
     })
   }
@@ -1472,7 +1516,9 @@ function allOfRejectsValue(
         : mergedRequired,
     })
   }
-  if (context.options.mergedAllOfs?.get(schema) === false) {
+  if (
+    readBuild(context.options.mergedAllOfs, schema, context.component) === false
+  ) {
     return objects.some((part) =>
       objectRejectsValue(part.properties, part.required, value, context)
     )
@@ -1524,7 +1570,13 @@ function objectRejectsValue(
     // An applied property default makes the key required in the output type.
     // A child not emitted yet sits behind `z.lazy`, which TypeScript does not
     // check.
-    return context.options.appliedDefaults?.get(propSchema) === true
+    return (
+      readBuild(
+        context.options.appliedDefaults,
+        propSchema,
+        context.component
+      ) === true
+    )
   })
 }
 

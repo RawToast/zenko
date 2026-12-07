@@ -911,6 +911,38 @@ describe("inline specs", () => {
     expect(Box?.safeParse({})).toEqual({ success: true, data: {} })
   })
 
+  test("a shared allOf keeps each component's merge decision", async () => {
+    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+    // One object in two places, as a YAML anchor produces.
+    const shared = { allOf: [ref("Required"), ref("Linked")] }
+    const file = generateInline(
+      "shared-allof",
+      {
+        Required: {
+          type: "object",
+          required: ["x"],
+          properties: { x: { type: "string" } },
+        },
+        Linked: {
+          type: "object",
+          properties: { x: { type: "string" }, box: ref("Box") },
+        },
+        Box: { type: "object", properties: { item: shared } },
+        Other: { type: "object", properties: { item: shared } },
+        Holder: {
+          type: "object",
+          properties: { box: { ...ref("Box"), default: { item: {} } } },
+        },
+      },
+      "3.1.0"
+    )
+    expectTypecheck(file)
+    const { Holder } = await load(file)
+    // Box intersects the parts, so `x` stays required and the default is
+    // dropped.
+    expect(Holder?.safeParse({})).toEqual({ success: true, data: {} })
+  })
+
   test("Swagger 2 x-nullable accepts null", async () => {
     const file = path.join(tempDir, "swagger-x-nullable.ts")
     const swagger = {
