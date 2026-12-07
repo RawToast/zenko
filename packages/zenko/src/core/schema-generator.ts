@@ -882,8 +882,10 @@ function buildZodType(
       schemaRegistry,
       currentSchemaName
     )
+    // The check runs on the raw input: the base schema strips undeclared
+    // keys, which `not` must still see. `z.custom` keeps the base input type.
     return zodBuild(
-      `${baseExpr.code}.refine((value) => !${notExpr.code}.safeParse(value).success, { message: "Value must not match schema" })`,
+      `((base) => z.custom<z.input<typeof base>>().refine((value) => !${notExpr.code}.safeParse(value).success, { message: "Value must not match schema" }).pipe(base))(${baseExpr.code})`,
       intersectionAcceptsNull([
         baseExpr.acceptsNull,
         notExpr.acceptsNull === undefined ? undefined : !notExpr.acceptsNull,
