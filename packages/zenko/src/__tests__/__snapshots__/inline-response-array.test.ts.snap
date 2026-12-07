@@ -31,16 +31,16 @@ export const headers = {
 
 // Generated Response Types
 
-export const BySourceResponse = z.array(AdminLog);
+export const BySourceResponse200 = z.array(AdminLog);
 
-export type BySourceResponse = z.infer<typeof BySourceResponse>;
+export type BySourceResponse200 = z.infer<typeof BySourceResponse200>;
 
 // Operation Types
 export type BySourceOperation = OperationDefinition<
   "get",
   typeof paths.bySource,
   undefined,
-  z.ZodArray<typeof AdminLog>,
+  typeof BySourceResponse200,
   undefined,
   OperationErrors<{ badRequest: undefined; forbidden: undefined; notFound: undefined; internalServerError: undefined; serviceUnavailable: undefined }>,
   undefined
@@ -50,7 +50,7 @@ export type BySourceOperation = OperationDefinition<
 export const bySource: BySourceOperation = {
   method: "get",
   path: paths.bySource,
-  response: z.array(AdminLog),
+  response: BySourceResponse200,
     errors: {
       badRequest: undefined,
       forbidden: undefined,
@@ -65,7 +65,7 @@ export const operationMetadata = {
   bySource: {
     method: "get",
     path: "/logs",
-    successResponses: {"200":"z.array(AdminLog)"},
+    successResponses: {"200":"BySourceResponse200"},
     errorResponses: {"400":"undefined","403":"undefined","404":"undefined","500":"undefined","503":"undefined"},
     errorStatusKeys: {"400":"badRequest","403":"forbidden","404":"notFound","500":"internalServerError","503":"serviceUnavailable"},
   },

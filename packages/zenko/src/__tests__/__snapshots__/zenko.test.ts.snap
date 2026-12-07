@@ -127,18 +127,18 @@ export const headers = {
 
 // Generated Response Types
 
-export const GetErrorWithoutSchemaResponse = z.object({
+export const GetErrorWithoutSchemaResponse200 = z.object({
   message: z.string(),
 });
 
-export type GetErrorWithoutSchemaResponse = z.infer<typeof GetErrorWithoutSchemaResponse>;
+export type GetErrorWithoutSchemaResponse200 = z.infer<typeof GetErrorWithoutSchemaResponse200>;
 
 // Operation Types
 export type GetErrorWithoutSchemaOperation = OperationDefinition<
   "get",
   typeof paths.getErrorWithoutSchema,
   undefined,
-  typeof GetErrorWithoutSchemaResponse,
+  typeof GetErrorWithoutSchemaResponse200,
   undefined,
   OperationErrors<{ internalServerError: z.ZodString }>,
   undefined
@@ -148,7 +148,7 @@ export type GetErrorWithoutSchemaOperation = OperationDefinition<
 export const getErrorWithoutSchema: GetErrorWithoutSchemaOperation = {
   method: "get",
   path: paths.getErrorWithoutSchema,
-  response: GetErrorWithoutSchemaResponse,
+  response: GetErrorWithoutSchemaResponse200,
     errors: {
       internalServerError: z.string(),
     },
@@ -159,7 +159,7 @@ export const operationMetadata = {
   getErrorWithoutSchema: {
     method: "get",
     path: "/error",
-    successResponses: {"200":"GetErrorWithoutSchemaStatus200"},
+    successResponses: {"200":"GetErrorWithoutSchemaResponse200"},
     errorResponses: {"500":"string"},
     errorStatusKeys: {"500":"internalServerError"},
   },

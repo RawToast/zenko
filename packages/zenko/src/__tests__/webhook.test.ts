@@ -225,7 +225,7 @@ test.each([undefined, "pet-arrived", "petArrived"])(
     const schemas = z
       .object({
         PetArrivedRequest: z.instanceof(z.ZodType),
-        PetArrivedResponse: z.instanceof(z.ZodType),
+        PetArrivedResponse200: z.instanceof(z.ZodType),
         PetArrivedBadRequest: z.instanceof(z.ZodType),
         headerSchemas: z.object({ petArrived: z.instanceof(z.ZodType) }),
       })
@@ -237,8 +237,10 @@ test.each([undefined, "pet-arrived", "petArrived"])(
     expect(
       schemas.PetArrivedRequest.safeParse({ pet: { id: "invalid" } }).success
     ).toBe(false)
-    expect(schemas.PetArrivedResponse.safeParse(true).success).toBe(true)
-    expect(schemas.PetArrivedResponse.safeParse("invalid").success).toBe(false)
+    expect(schemas.PetArrivedResponse200.safeParse(true).success).toBe(true)
+    expect(schemas.PetArrivedResponse200.safeParse("invalid").success).toBe(
+      false
+    )
     expect(schemas.PetArrivedBadRequest.safeParse("invalid pet").success).toBe(
       true
     )

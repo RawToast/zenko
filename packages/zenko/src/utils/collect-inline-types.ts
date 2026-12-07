@@ -124,11 +124,10 @@ export function collectInlineResponseTypes(
         const schema = normalizeResponseSchema(contentType, rawSchema)
         if (!schema) continue
 
-        const typeName = names.inline(op.operationId, "Response")
-
         // Generate if it's not a simple $ref (those are already handled)
         // This includes allOf, oneOf, anyOf, and complex inline schemas
         if (!schema.$ref || schema.allOf || schema.oneOf || schema.anyOf) {
+          const typeName = names.inline(op.operationId, `Response${statusCode}`)
           responseTypesToGenerate.set(typeName, schema)
         }
       }

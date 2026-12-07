@@ -66,16 +66,16 @@ export const headers = {
 
 // Generated Response Types
 
-export const ListPetsResponse = z.array(Pet);
+export const ListPetsResponse200 = z.array(Pet);
 
-export type ListPetsResponse = z.infer<typeof ListPetsResponse>;
+export type ListPetsResponse200 = z.infer<typeof ListPetsResponse200>;
 
 // Operation Types
 export type ListPetsOperation = OperationDefinition<
   "get",
   typeof paths.listPets,
   undefined,
-  z.ZodArray<typeof Pet>,
+  typeof ListPetsResponse200,
   undefined,
   OperationErrors,
   undefined
@@ -85,7 +85,7 @@ export type ListPetsOperation = OperationDefinition<
 export const listPets: ListPetsOperation = {
   method: "get",
   path: paths.listPets,
-  response: z.array(Pet),
+  response: ListPetsResponse200,
 } as const;
 
 // Operation Metadata
@@ -93,7 +93,7 @@ export const operationMetadata = {
   listPets: {
     method: "get",
     path: "/pets",
-    successResponses: {"200":"z.array(Pet)"},
+    successResponses: {"200":"ListPetsResponse200"},
   },
 } as const;
 "

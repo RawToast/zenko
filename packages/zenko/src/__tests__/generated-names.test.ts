@@ -99,19 +99,195 @@ test("separates schema and operation declarations", async () => {
   expect(mod.operationMetadata.__as.path).toBe("/things")
 })
 
+test("keeps each inline success response and selects the 200 validator", async () => {
+  const spec = specFor("createThing")
+  spec.paths["/things"] = {
+    post: {
+      operationId: "createThing",
+      responses: {
+        "200": {
+          description: "ok",
+          content: content({
+            type: "object",
+            properties: { a: { type: "string" } },
+          }),
+        },
+        "201": {
+          description: "created",
+          content: content({
+            type: "object",
+            properties: { b: { type: "string" } },
+          }),
+        },
+      },
+    },
+  }
+  const mod = await generateAndLoad("success-statuses", spec)
+  expect(mod.createThing.response.parse({ a: "ok" })).toEqual({ a: "ok" })
+  expect(mod.CreateThingResponse200).toBe(mod.createThing.response)
+  expect(mod.CreateThingResponse201.parse({ b: "ok" })).toEqual({ b: "ok" })
+  expect(mod.CreateThingResponse200.safeParse({ a: 42 }).success).toBe(false)
+  expect(mod.CreateThingResponse201.safeParse({ b: 42 }).success).toBe(false)
+  expect(mod.CreateThingResponse).toBeUndefined()
+  expect(mod.operationMetadata.createThing.successResponses).toEqual({
+    "200": "CreateThingResponse200",
+    "201": "CreateThingResponse201",
+  })
+})
+
+test("uses complete named validators for arrays of referenced items", async () => {
+  const spec = specFor("createThing", { Item: { type: "string" } })
+  const array = { type: "array", items: ref("Item") }
+  spec.paths["/things"] = {
+    post: {
+      operationId: "createThing",
+      responses: {
+        "200": {
+          description: "ok",
+          content: content({ ...array, minItems: 1, maxItems: 1 }),
+        },
+        "201": {
+          description: "created",
+          content: content({ ...array, minItems: 2, nullable: true }),
+        },
+        "400": {
+          description: "bad request",
+          content: content({ ...array, minItems: 1 }),
+        },
+      },
+    },
+  }
+  const mod = await generateAndLoad("success-array-constraints", spec)
+  expect(mod.createThing.response.safeParse([]).success).toBe(false)
+  expect(mod.createThing.response.safeParse(["a", "b"]).success).toBe(false)
+  expect(mod.createThing.response.parse(["a"])).toEqual(["a"])
+  expect(mod.createThing.response).toBe(mod.CreateThingResponse200)
+  expect(mod.CreateThingResponse201.safeParse(["a"]).success).toBe(false)
+  expect(mod.CreateThingResponse201.parse(["a", "b"])).toEqual(["a", "b"])
+  expect(mod.CreateThingResponse201.parse(null)).toBeNull()
+  expect(mod.createThing.errors.badRequest.safeParse([]).success).toBe(false)
+  expect(mod.createThing.errors.badRequest).toBe(mod.CreateThingBadRequest)
+  expect(mod.operationMetadata.createThing.successResponses).toEqual({
+    "200": "CreateThingResponse200",
+    "201": "CreateThingResponse201",
+  })
+  expect(mod.operationMetadata.createThing.errorResponses).toEqual({
+    "400": "CreateThingBadRequest",
+  })
+})
+
+test.each(["oneOf", "allOf"])(
+  "keeps a composed %s 201 response separate from the primary response",
+  async (composition) => {
+    const spec = specFor("createThing", { Item: object })
+    spec.paths["/things"] = {
+      post: {
+        operationId: "createThing",
+        responses: {
+          "200": { description: "ok", content: content({ type: "integer" }) },
+          "201": {
+            description: "created",
+            content: content({ [composition]: [ref("Item")] }),
+          },
+        },
+      },
+    }
+    const mod = await generateAndLoad(`success-${composition}`, spec)
+    expect(mod.createThing.response.parse(42)).toBe(42)
+    expect(mod.createThing.response).toBe(mod.CreateThingResponse200)
+    expect(mod.CreateThingResponse201.parse({ message: "ok" })).toEqual({
+      message: "ok",
+    })
+    expect(mod.CreateThingResponse201.safeParse(42).success).toBe(false)
+    expect(mod.operationMetadata.createThing.successResponses["201"]).toBe(
+      "CreateThingResponse201"
+    )
+  }
+)
+
+test.each([
+  { codes: ["201", "202", "204"], selected: "201" },
+  { codes: ["202", "204"], selected: "204" },
+  { codes: ["202", "206"], selected: "202" },
+  { codes: ["201"], selected: "201" },
+])("selects $selected from $codes", async ({ codes, selected }) => {
+  const spec = specFor("createThing")
+  spec.paths["/things"] = {
+    post: {
+      operationId: "createThing",
+      responses: Object.fromEntries(
+        codes.map((code) => [
+          code,
+          code === "204"
+            ? { description: "empty" }
+            : {
+                description: "ok",
+                content: content({ type: "string", enum: [code] }),
+              },
+        ])
+      ),
+    },
+  }
+  const mod = await generateAndLoad(`success-${codes.join("-")}`, spec)
+  if (selected === "204") {
+    expect(mod.createThing.response).toBeUndefined()
+  } else {
+    expect(mod.createThing.response).toBe(mod[`CreateThingResponse${selected}`])
+    expect(mod.createThing.response.parse(selected)).toBe(selected)
+  }
+  for (const code of codes) {
+    expect(mod.operationMetadata.createThing.successResponses[code]).toBe(
+      code === "204" ? "undefined" : `CreateThingResponse${code}`
+    )
+    if (code !== "204") {
+      expect(mod[`CreateThingResponse${code}`].parse(code)).toBe(code)
+    }
+  }
+})
+
+test("shares allocated success names across filtered operations and metadata", async () => {
+  const spec = specFor("createThing", {
+    CreateThingResponse200: { type: "integer" },
+  })
+  spec.paths["/things"] = {
+    post: {
+      operationId: "createThing",
+      responses: {
+        "200": { description: "ok", content: content(object) },
+        "201": {
+          description: "created",
+          content: content(ref("CreateThingResponse200")),
+        },
+      },
+    },
+  }
+  const mod = await generateAndLoad("success-name-collision", spec, {
+    operationIds: ["createThing"],
+  })
+  expect(mod.CreateThingResponse200.parse(42)).toBe(42)
+  expect(mod._CreateThingResponse200).toBe(mod.createThing.response)
+  expect(mod.createThing.response.parse({ message: "ok" })).toEqual({
+    message: "ok",
+  })
+  expect(mod.operationMetadata.createThing.successResponses).toEqual({
+    "200": "_CreateThingResponse200",
+    "201": "CreateThingResponse200",
+  })
+})
+
 test("separates inline request, response, error and operation type names", async () => {
   const mod = await generateAndLoad(
     "inline",
     specFor("getX", {
       GetXRequest: { type: "integer" },
-      GetXResponse: { type: "integer" },
+      GetXResponse200: { type: "integer" },
       GetXNotFound: { type: "integer" },
       GetXOperation: { type: "integer" },
     })
   )
   for (const name of [
     "GetXRequest",
-    "GetXResponse",
+    "GetXResponse200",
     "GetXNotFound",
     "GetXOperation",
   ]) {
@@ -239,9 +415,9 @@ test("does not reserve unused fallback names for $ref responses", async () => {
   const mod = await generateAndLoad("unused-fallback", spec)
   expect(mod.listItems.response).toBe(mod.Item)
   expect(mod.listItems.errors.notFound).toBe(mod.Error)
-  expect(mod.ListItemsResponse).toBe(mod.ListItems.response)
+  expect(mod.ListItemsResponse200).toBe(mod.ListItems.response)
   expect(mod.ListItemsNotFound).toBe(mod.ListItems.errors.notFound)
-  expect(mod._ListItemsResponse).toBeUndefined()
+  expect(mod._ListItemsResponse200).toBeUndefined()
   expect(mod.ListItemsNotFoundBody).toBeUndefined()
   expect(mod.ListItems.response.safeParse({ message: "ok" }).success).toBe(true)
   expect(
@@ -269,7 +445,7 @@ test("unselected operations and components do not claim emitted names", async ()
   expect(JSON.stringify(spec)).toBe(before)
 })
 
-test.each(["", "Request", "Response"])(
+test.each(["", "Request", "Response200"])(
   "allocates operation types with suffix %s alongside schemas",
   async (operationTypeSuffix) => {
     if (operationTypeSuffix === "") {
@@ -409,7 +585,7 @@ test("allocates open enum helpers for inline schemas", async () => {
     specFor(
       "getX",
       {
-        GetXResponseKnown: { type: "integer" },
+        GetXResponse200Known: { type: "integer" },
       },
       { type: "string", enum: ["on"] }
     ),
@@ -417,5 +593,5 @@ test("allocates open enum helpers for inline schemas", async () => {
   )
   expect(mod.getX.response.parse("on")).toBe("on")
   expect(mod.getX.response.parse("new")).toBe("Unknown:new")
-  expect(mod.GetXResponseKnown.parse(42)).toBe(42)
+  expect(mod.GetXResponse200Known.parse(42)).toBe(42)
 })

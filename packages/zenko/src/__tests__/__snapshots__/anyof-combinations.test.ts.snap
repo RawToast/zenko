@@ -114,9 +114,9 @@ export const headers = {
 
 // Generated Response Types
 
-export const SearchItemsResponse = z.array(SearchResult);
+export const SearchItemsResponse200 = z.array(SearchResult);
 
-export type SearchItemsResponse = z.infer<typeof SearchItemsResponse>;
+export type SearchItemsResponse200 = z.infer<typeof SearchItemsResponse200>;
 
 // Operation Types
 export type CreateContactOperation = OperationDefinition<
@@ -133,7 +133,7 @@ export type SearchItemsOperation = OperationDefinition<
   "get",
   typeof paths.searchItems,
   undefined,
-  z.ZodArray<typeof SearchResult>,
+  typeof SearchItemsResponse200,
   undefined,
   OperationErrors,
   undefined
@@ -153,7 +153,7 @@ export const createContact: CreateContactOperation = {
 export const searchItems: SearchItemsOperation = {
   method: "get",
   path: paths.searchItems,
-  response: z.array(SearchResult),
+  response: SearchItemsResponse200,
 } as const;
 
 // Operation Metadata
@@ -168,7 +168,7 @@ export const operationMetadata = {
   searchItems: {
     method: "get",
     path: "/search",
-    successResponses: {"200":"z.array(SearchResult)"},
+    successResponses: {"200":"SearchItemsResponse200"},
   },
 } as const;
 "
