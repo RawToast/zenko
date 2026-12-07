@@ -1310,6 +1310,24 @@ describe("inline specs", () => {
     expect(parses(Item, { flag: 1 })).toBe(true)
   })
 
+  test("required next to a $ref does not reach union branches", async () => {
+    const file = generateInline("ref-sibling-required", {
+      Base: { type: "object" },
+      Alias: { $ref: "#/components/schemas/Base", required: ["x"] },
+      Wrapper: {
+        allOf: [
+          { $ref: "#/components/schemas/Alias" },
+          {
+            anyOf: [{ type: "object", properties: { x: { type: "string" } } }],
+          },
+        ],
+      },
+    })
+    expectTypecheck(file)
+    const { Wrapper } = await load(file)
+    expect(parses(Wrapper, {})).toBe(true)
+  })
+
   for (const optionalType of ["nullable", "nullish"] as const) {
     test(`optional nullable fields keep one nullable layer (${optionalType})`, async () => {
       const file = generateInline(

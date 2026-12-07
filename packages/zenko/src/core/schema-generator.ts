@@ -566,6 +566,10 @@ function getRequiredFromSchema(
     return []
   }
   visited.add(resolved)
+  // Zenko ignores keywords next to $ref, so follow the reference instead.
+  if (resolved.$ref) {
+    return getRequiredFromSchema(resolved, schemaRegistry, visited)
+  }
 
   const required = new Set<string>(
     Array.isArray(resolved.required) ? resolved.required : []
