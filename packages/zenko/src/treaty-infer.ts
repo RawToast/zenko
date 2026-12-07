@@ -181,18 +181,22 @@ type PathArg<Op extends AnyOperationDefinition> =
 type OperationCall<
   Op extends AnyOperationDefinition,
   Meta extends TreatyOperationMeta,
-> = Op["method"] extends "get" | "head"
-  ? (req?: TreatyRequest<PathArg<Op>>) => Promise<TreatyResultFor<Op, Meta>>
-  : NonNullable<Op["request"]> extends z.ZodType
-    ? (
-        req: TreatyRequest<
-          PathArg<Op>,
-          InferZodInput<NonNullable<Op["request"]>>
-        >
-      ) => Promise<TreatyResultFor<Op, Meta>>
-    : (
-        req?: TreatyRequest<PathArg<Op>, unknown>
-      ) => Promise<TreatyResultFor<Op, Meta>>
+> = [NonNullable<Op["request"]>] extends [never]
+  ? (
+      req?: Omit<TreatyRequest<PathArg<Op>>, "body"> & { body?: never }
+    ) => Promise<TreatyResultFor<Op, Meta>>
+  : Op["method"] extends "get" | "head"
+    ? (req?: TreatyRequest<PathArg<Op>>) => Promise<TreatyResultFor<Op, Meta>>
+    : NonNullable<Op["request"]> extends z.ZodType
+      ? (
+          req: TreatyRequest<
+            PathArg<Op>,
+            InferZodInput<NonNullable<Op["request"]>>
+          >
+        ) => Promise<TreatyResultFor<Op, Meta>>
+      : (
+          req?: TreatyRequest<PathArg<Op>, unknown>
+        ) => Promise<TreatyResultFor<Op, Meta>>
 
 /** @experimental */
 export type TreatyOperationsClient<

@@ -80,6 +80,8 @@ export function parseOperations(
           method: normalizedMethod,
           pathParams,
           queryParams,
+          hasRequestBody:
+            (operation as { requestBody?: unknown }).requestBody !== undefined,
           requestType,
           responseType: successResponse,
           successResponses,
@@ -140,6 +142,8 @@ export function parseOperations(
           method: normalizedMethod,
           pathParams,
           queryParams,
+          hasRequestBody:
+            (operation as { requestBody?: unknown }).requestBody !== undefined,
           requestType,
           responseType: successResponse,
           successResponses,
@@ -209,7 +213,7 @@ function extractPathParams(path: string): PathParam[] {
  *
  * @param operation - The OpenAPI OperationObject to inspect for a request body
  * @param nameMap - Optional map from internal `$ref` names to public type names; used when the request schema is a `$ref`
- * @returns The resolved request type name, or `undefined` when the operation has no request body
+ * @returns The resolved request type name, or `undefined` when no supported request schema is available
  */
 function getRequestType(
   operation: any,
