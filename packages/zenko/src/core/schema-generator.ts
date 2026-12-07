@@ -221,12 +221,35 @@ function buildNamedZodType(
     return zodBuild(buildExactValue(schema.const), false)
   }
 
+  // A discriminator requires its property on the option itself, not on
+  // objects nested in its properties.
+  const discriminatorRequired = getDiscriminatorRequiredProperties(
+    schemaRegistry,
+    name,
+    nameMap
+  )
+
   if (schema.allOf && Array.isArray(schema.allOf)) {
-    return buildAllOf(schema, options, nameMap, schemaRegistry, name)
+    return buildAllOf(
+      schema,
+      options,
+      nameMap,
+      schemaRegistry,
+      name,
+      undefined,
+      discriminatorRequired
+    )
   }
 
   if (schema.type === "object" || schema.properties) {
-    return buildZodObjectExpr(schema, options, nameMap, schemaRegistry, name)
+    return buildZodObjectExpr(
+      schema,
+      options,
+      nameMap,
+      schemaRegistry,
+      name,
+      discriminatorRequired
+    )
   }
   if (schema.type === "array") {
     const itemSchema = schema.items ?? { type: "unknown" }
@@ -251,7 +274,15 @@ function buildNamedZodType(
     return zodBuild(code, false)
   }
 
-  return buildZodType(schema, options, nameMap, schemaRegistry, name, name)
+  return buildZodType(
+    schema,
+    options,
+    nameMap,
+    schemaRegistry,
+    name,
+    name,
+    discriminatorRequired
+  )
 }
 
 function isStringEnum(values: unknown): values is string[] {
@@ -374,10 +405,12 @@ function buildAllOf(
   nameMap?: Map<string, string>,
   schemaRegistry?: Record<string, unknown>,
   currentSchemaName?: string,
-  ownName?: string
+  ownName?: string,
+  inheritedRequired?: Set<string>
 ): ZodBuild {
   const parts = buildAllOfSchemas(schema)
   const mergedRequired = getMergedRequiredFromAllOfParts(parts, schemaRegistry)
+  for (const prop of inheritedRequired ?? []) mergedRequired.add(prop)
   const expressions = parts.map((part) => {
     const result = getZodExprFromSchema(
       part,
@@ -458,7 +491,8 @@ function buildZodUnion(
   options: SchemaOptions,
   nameMap?: Map<string, string>,
   schemaRegistry?: Record<string, unknown>,
-  currentSchemaName?: string
+  currentSchemaName?: string,
+  inheritedRequired?: Set<string>
 ): ZodBuild {
   const unionParts = schemas.map((part) =>
     getZodExprFromSchema(
@@ -466,7 +500,9 @@ function buildZodUnion(
       options,
       nameMap,
       schemaRegistry,
-      currentSchemaName
+      currentSchemaName,
+      undefined,
+      inheritedRequired
     )
   )
   return unionExprs(unionParts)
@@ -531,18 +567,27 @@ function getRequiredFromSchema(
   }
   visited.add(resolved)
 
-  const required = new Set<string>(
-    Array.isArray(resolved.required) ? resolved.required : []
-  )
-
-  if (Array.isArray(resolved.allOf)) {
-    for (const part of buildAllOfSchemas(resolved)) {
-      for (const prop of getRequiredFromSchema(part, schemaRegistry, visited)) {
-        required.add(prop)
-      }
+  if (!Array.isArray(resolved.allOf)) {
+    // A component with a $ref and no object keywords is emitted as the
+    // referenced schema, so its own required list does not apply.
+    if (
+      resolved.$ref &&
+      resolved.type !== "object" &&
+      resolved.properties === undefined
+    ) {
+      return getRequiredFromSchema(resolved, schemaRegistry, visited)
     }
+    return Array.isArray(resolved.required) ? [...resolved.required] : []
   }
 
+  // An allOf emits its other keywords, `required` included, as one more
+  // part, and a part with a $ref is emitted as the referenced schema.
+  const required = new Set<string>()
+  for (const part of buildAllOfSchemas(resolved)) {
+    for (const prop of getRequiredFromSchema(part, schemaRegistry, visited)) {
+      required.add(prop)
+    }
+  }
   return [...required]
 }
 
@@ -776,7 +821,8 @@ function buildZodDiscriminatedUnion(
   nameMap?: Map<string, string>,
   schemaRegistry?: Record<string, unknown>,
   currentSchemaName?: string,
-  mapping?: Map<string, DiscriminatorMappingEntry>
+  mapping?: Map<string, DiscriminatorMappingEntry>,
+  inheritedRequired?: Set<string>
 ): ZodBuild {
   const { schemas: mappedSchemas, hasUnmapped } = applyDiscriminatorMapping(
     schemas,
@@ -790,7 +836,9 @@ function buildZodDiscriminatedUnion(
       options,
       nameMap,
       schemaRegistry,
-      currentSchemaName
+      currentSchemaName,
+      undefined,
+      inheritedRequired
     )
   )
 
@@ -813,7 +861,7 @@ function getZodExprFromSchema(
   schemaRegistry?: Record<string, unknown>,
   currentSchemaName?: string,
   ownName?: string,
-  allOfRequired?: Set<string>
+  inheritedRequired?: Set<string>
 ): ZodBuild {
   return applyNullableExpr(
     buildZodType(
@@ -823,7 +871,7 @@ function getZodExprFromSchema(
       schemaRegistry,
       currentSchemaName,
       ownName,
-      allOfRequired
+      inheritedRequired
     ),
     schema,
     options
@@ -841,7 +889,7 @@ export function getZodTypeFromSchema(
   schemaRegistry?: Record<string, unknown>,
   currentSchemaName?: string,
   ownName?: string,
-  allOfRequired?: Set<string>
+  inheritedRequired?: Set<string>
 ): string {
   return getZodExprFromSchema(
     schema,
@@ -850,7 +898,7 @@ export function getZodTypeFromSchema(
     schemaRegistry,
     currentSchemaName,
     ownName,
-    allOfRequired
+    inheritedRequired
   ).code
 }
 
@@ -861,7 +909,7 @@ function buildZodType(
   schemaRegistry?: Record<string, unknown>,
   currentSchemaName?: string,
   ownName?: string,
-  allOfRequired?: Set<string>
+  inheritedRequired?: Set<string>
 ): ZodBuild {
   if (schema.$ref) {
     const refName = extractRefName(schema.$ref)
@@ -911,7 +959,9 @@ function buildZodType(
           options,
           nameMap,
           schemaRegistry,
-          currentSchemaName
+          currentSchemaName,
+          undefined,
+          inheritedRequired
         )
       : ZOD_ANY
     if (notSchema?.type === "string" && notSchema.maxLength === 0) {
@@ -920,6 +970,7 @@ function buildZodType(
         baseExpr.acceptsNull
       )
     }
+    // Required names from outside must not change the negated schema.
     const notExpr = getZodExprFromSchema(
       notSchema,
       options,
@@ -945,7 +996,8 @@ function buildZodType(
       nameMap,
       schemaRegistry,
       currentSchemaName,
-      ownName
+      ownName,
+      inheritedRequired
     )
   }
 
@@ -959,7 +1011,8 @@ function buildZodType(
         nameMap,
         schemaRegistry,
         currentSchemaName,
-        mapping
+        mapping,
+        inheritedRequired
       )
     }
     return buildZodUnion(
@@ -967,7 +1020,8 @@ function buildZodType(
       options,
       nameMap,
       schemaRegistry,
-      currentSchemaName
+      currentSchemaName,
+      inheritedRequired
     )
   }
 
@@ -977,7 +1031,8 @@ function buildZodType(
       options,
       nameMap,
       schemaRegistry,
-      currentSchemaName
+      currentSchemaName,
+      inheritedRequired
     )
   }
 
@@ -989,7 +1044,7 @@ function buildZodType(
       nameMap,
       schemaRegistry,
       currentSchemaName,
-      allOfRequired
+      inheritedRequired
     )
   }
 
@@ -1003,7 +1058,7 @@ function buildZodType(
         schemaRegistry,
         currentSchemaName,
         ownName,
-        allOfRequired
+        inheritedRequired
       )
     }
     const unionParts = schema.type.map((memberType: string) =>
@@ -1014,7 +1069,7 @@ function buildZodType(
         schemaRegistry,
         currentSchemaName,
         ownName,
-        allOfRequired
+        inheritedRequired
       )
     )
     return unionExprs(unionParts)
@@ -1117,25 +1172,18 @@ function buildZodObjectExpr(
   nameMap?: Map<string, string>,
   schemaRegistry?: Record<string, unknown>,
   currentSchemaName?: string,
-  allOfRequired?: Set<string>
+  inheritedRequired?: Set<string>
 ): ZodBuild {
   const properties: string[] = []
-  const discriminatorRequiredProperties = getDiscriminatorRequiredProperties(
-    schemaRegistry,
-    currentSchemaName,
-    nameMap
-  )
   const requiredProps = new Set([
     ...(schema.required ?? []),
-    ...(allOfRequired ? [...allOfRequired] : []),
+    ...(inheritedRequired ? [...inheritedRequired] : []),
   ])
 
   for (const [propName, propSchema] of Object.entries(
     schema.properties || {}
   )) {
-    const isRequired =
-      requiredProps.has(propName) ||
-      discriminatorRequiredProperties.has(propName)
+    const isRequired = requiredProps.has(propName)
     const baseExpr = getZodExprFromSchema(
       propSchema as any,
       options,
@@ -1205,7 +1253,7 @@ export function buildZodObject(
   nameMap?: Map<string, string>,
   schemaRegistry?: Record<string, unknown>,
   currentSchemaName?: string,
-  allOfRequired?: Set<string>
+  inheritedRequired?: Set<string>
 ): string {
   return buildZodObjectExpr(
     schema,
@@ -1213,7 +1261,7 @@ export function buildZodObject(
     nameMap,
     schemaRegistry,
     currentSchemaName,
-    allOfRequired
+    inheritedRequired
   ).code
 }
 

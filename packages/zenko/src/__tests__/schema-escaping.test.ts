@@ -1252,6 +1252,123 @@ describe("inline specs", () => {
     expect(parses(Choice, { count: 1 })).toBe(false)
   })
 
+  test("a discriminator requires only the option's own property", async () => {
+    const kind = { kind: { type: "string" } }
+    const nested = { type: "object", properties: kind }
+    const file = generateInline("nested-discriminator", {
+      Text: {
+        type: "object",
+        properties: {
+          ...kind,
+          details: nested,
+          items: { type: "array", items: nested },
+          extra: { type: "object", additionalProperties: nested },
+        },
+      },
+      Image: {
+        allOf: [nested, { type: "object", properties: { meta: nested } }],
+      },
+      Mixed: {
+        anyOf: [{ type: "object", properties: { ...kind, inner: nested } }],
+      },
+      Choice: {
+        oneOf: ["Text", "Image", "Mixed"].map((name) => ({
+          $ref: `#/components/schemas/${name}`,
+        })),
+        discriminator: { propertyName: "kind" },
+      },
+    })
+    expectTypecheck(file)
+    const { Text, Image, Mixed, Choice } = await load(file)
+    const text = { kind: "t", details: {}, items: [{}], extra: { x: {} } }
+    expect(parses(Text, text)).toBe(true)
+    expect(parses(Text, { details: {} })).toBe(false)
+    expect(parses(Image, { kind: "i", meta: {} })).toBe(true)
+    expect(parses(Image, { meta: {} })).toBe(false)
+    expect(parses(Mixed, { kind: "m", inner: {} })).toBe(true)
+    expect(parses(Mixed, { inner: {} })).toBe(false)
+    expect(parses(Choice, text)).toBe(true)
+  })
+
+  test("required names from an allOf do not change a negated part", async () => {
+    const file = generateInline("allof-not-required", {
+      Item: {
+        allOf: [
+          { type: "object", required: ["flag"] },
+          {
+            not: {
+              type: "object",
+              properties: { flag: { type: "string" } },
+            },
+          },
+        ],
+      },
+    })
+    expectTypecheck(file)
+    const { Item } = await load(file)
+    expect(parses(Item, {})).toBe(false)
+    expect(parses(Item, { flag: 1 })).toBe(true)
+  })
+
+  test("required next to a $ref does not reach union branches", async () => {
+    const file = generateInline("ref-sibling-required", {
+      Base: { type: "object" },
+      Alias: { $ref: "#/components/schemas/Base", required: ["x"] },
+      Wrapper: {
+        allOf: [
+          { $ref: "#/components/schemas/Alias" },
+          {
+            anyOf: [{ type: "object", properties: { x: { type: "string" } } }],
+          },
+        ],
+      },
+      // The allOf emits `$ref` and `required` as one part, which is Base.
+      AllOfAlias: {
+        $ref: "#/components/schemas/Base",
+        allOf: [{ type: "object" }],
+        required: ["x"],
+      },
+      AllOfWrapper: {
+        allOf: [
+          { $ref: "#/components/schemas/AllOfAlias" },
+          { type: "object", properties: { x: { type: "string" } } },
+        ],
+      },
+    })
+    expectTypecheck(file)
+    const { Wrapper, AllOfAlias, AllOfWrapper } = await load(file)
+    expect(parses(Wrapper, {})).toBe(true)
+    expect(parses(AllOfAlias, {})).toBe(true)
+    expect(parses(AllOfWrapper, {})).toBe(true)
+  })
+
+  test("a component built as an object keeps its required list next to a $ref", async () => {
+    const x = { x: { type: "string" } }
+    const file = generateInline(
+      "ref-sibling-object",
+      {
+        Base: { type: "object", properties: x },
+        Alias: {
+          $ref: "#/components/schemas/Base",
+          properties: x,
+          required: ["x"],
+        },
+        Wrapper: {
+          allOf: [
+            { $ref: "#/components/schemas/Alias" },
+            { type: "object", properties: x },
+          ],
+        },
+      },
+      "3.1.0"
+    )
+    expectTypecheck(file)
+    const { Alias, Wrapper } = await load(file)
+    expect(parses(Alias, {})).toBe(false)
+    expect(parses(Wrapper, {})).toBe(false)
+    expect(parses(Wrapper, { x: "a" })).toBe(true)
+  })
+
   for (const optionalType of ["nullable", "nullish"] as const) {
     test(`optional nullable fields keep one nullable layer (${optionalType})`, async () => {
       const file = generateInline(
