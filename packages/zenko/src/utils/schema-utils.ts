@@ -69,6 +69,14 @@ export function normalizeResponseSchema(contentType: string, schema?: any) {
   if (!schema) return schema
   if (!isTextContentType(contentType)) return schema
   if (schema.$ref) return schema
+  // A nullable reference, as Swagger 2 x-nullable produces, stays a reference.
+  if (
+    schema.nullable === true &&
+    schema.allOf?.length === 1 &&
+    schema.allOf[0]?.$ref
+  ) {
+    return schema
+  }
   const nullable = schema.nullable === true ? { nullable: true } : {}
   if (schema.enum) {
     // A text body is always a string, so every member matches by the

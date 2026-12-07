@@ -1390,18 +1390,18 @@ function namedRejectsValue(
   ) {
     return !sameJsonValue(schema.const, value)
   }
-  const discriminatorRequired = getDiscriminatorRequiredProperties(
-    context.schemaRegistry,
-    name,
-    context.nameMap
-  )
   if (Array.isArray(schema.allOf)) {
+    const discriminatorRequired = getDiscriminatorRequiredProperties(
+      context.schemaRegistry,
+      name,
+      context.nameMap
+    )
     return allOfRejectsValue(schema, value, context, discriminatorRequired)
   }
   if (schema.type === "object" || schema.properties) {
     return objectRejectsValue(
       schema.properties ?? {},
-      new Set([...(schema.required ?? []), ...discriminatorRequired]),
+      namedRequired(refName, schema, context),
       value,
       context
     )
@@ -1412,7 +1412,9 @@ function namedRejectsValue(
 
 /**
  * Object parts of an allOf are merged, so the last part that declares a
- * property decides it. Answers false unless every part is a plain object.
+ * property decides it. Inline parts share the merged required list, while a
+ * referenced part keeps its own. Answers false unless every part is a plain
+ * object.
  */
 function allOfRejectsValue(
   schema: any,
@@ -1425,7 +1427,10 @@ function allOfRejectsValue(
     return parts.some((part) => rejectsValue(part, value, context))
   }
 
+  const merged = getMergedRequiredFromAllOfParts(parts, context.schemaRegistry)
+  for (const key of extraRequired) merged.add(key)
   const properties: Record<string, unknown> = {}
+  const required = new Set<string>()
   for (const part of parts) {
     const source = resolveRefSchema(part, context.schemaRegistry)
     const plainObject =
@@ -1435,14 +1440,33 @@ function allOfRejectsValue(
         (key) => source[key] !== undefined
       )
     if (!plainObject) return false
-    Object.assign(properties, source.properties)
+    const partRequired = part.$ref
+      ? namedRequired(extractRefName(part.$ref), source, context)
+      : merged
+    for (const [key, propSchema] of Object.entries(source.properties ?? {})) {
+      properties[key] = propSchema
+      if (partRequired.has(key)) required.add(key)
+      else required.delete(key)
+    }
   }
-  const required = getMergedRequiredFromAllOfParts(
-    parts,
-    context.schemaRegistry
-  )
-  for (const key of extraRequired) required.add(key)
   return objectRejectsValue(properties, required, value, context)
+}
+
+/** Required names of a component object, including its discriminator. */
+function namedRequired(
+  refName: string,
+  schema: any,
+  context: DefaultContext
+): Set<string> {
+  const name = context.nameMap?.get(refName) ?? refName
+  return new Set([
+    ...(schema.required ?? []),
+    ...getDiscriminatorRequiredProperties(
+      context.schemaRegistry,
+      name,
+      context.nameMap
+    ),
+  ])
 }
 
 function objectRejectsValue(

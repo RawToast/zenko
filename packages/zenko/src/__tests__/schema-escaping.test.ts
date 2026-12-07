@@ -762,6 +762,9 @@ describe("inline specs", () => {
         Dog: kind("dog"),
         Count: { type: "integer", enum: [1, 2] },
         Pinned: { enum: ["a", "b"], const: "a" },
+        Optional: { type: "object", properties: { key: { type: "string" } } },
+        RequiresKey: { type: "object", required: ["key"] },
+        Combined: { allOf: [ref("Optional"), ref("RequiresKey")] },
         Box: {
           type: "object",
           properties: {
@@ -795,6 +798,7 @@ describe("inline specs", () => {
               properties: { inner: { type: "string", default: null } },
               default: {},
             },
+            combined: { ...ref("Combined"), default: {} },
           },
         },
       },
@@ -813,6 +817,7 @@ describe("inline specs", () => {
         anyOfWins: 1,
         overridden: {},
         skippedChild: {},
+        combined: {},
       },
     })
   })
@@ -822,7 +827,20 @@ describe("inline specs", () => {
     const swagger = {
       swagger: "2.0",
       info: { title: "x-nullable", version: "1.0.0" },
-      paths: {},
+      paths: {
+        "/code": {
+          get: {
+            operationId: "getCode",
+            produces: ["text/plain"],
+            responses: {
+              "200": {
+                description: "ok",
+                schema: { $ref: "#/definitions/Code", "x-nullable": true },
+              },
+            },
+          },
+        },
+      },
       definitions: {
         Owner: { type: "object", properties: { id: { type: "integer" } } },
         Code: { type: "string", enum: ["a", "b"] },
@@ -852,6 +870,12 @@ describe("inline specs", () => {
     fs.writeFileSync(file, generate(swagger))
     expectTypecheck(file)
     const { Pet, Literal } = await load(file)
+    const { getCode } = (await import(file)) as {
+      getCode: { response: Parser }
+    }
+    expect(parses(getCode.response, "a")).toBe(true)
+    expect(parses(getCode.response, null)).toBe(true)
+    expect(parses(getCode.response, "c")).toBe(false)
     expect(parses(Literal, { "x-nullable": true })).toBe(true)
     expect(parses(Literal, { nullable: true })).toBe(false)
     expect(
