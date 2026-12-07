@@ -12,10 +12,15 @@ import {
 } from "./zenko.js"
 import { generateTreatyModule } from "./treaty-generator.js"
 
+const treatyWarning =
+  "Warning: treaty generation is experimental and may change without notice."
+
 type CliConfigEntry = {
   input: string
   output: string
-  treatyOutput?: string
+  experimental?: {
+    treaty?: { output: string }
+  }
   strictDates?: boolean
   strictNumeric?: boolean
   dateTimeOffset?: boolean | string[]
@@ -82,6 +87,7 @@ async function main() {
         process.exit(1)
         return
       }
+      console.warn(treatyWarning)
       await generateTreatySingle({ inputFile, outputFile })
       return
     }
@@ -176,7 +182,6 @@ function parseArgs(args: string[]): ParsedArgs {
 function printHelp() {
   console.log("Usage:")
   console.log("  zenko <input-file> <output-file> [options]")
-  console.log("  zenko treaty <generated-ts-file> <output-file>")
   console.log("  zenko --config <config-file> [options]")
   console.log("")
   console.log("Options:")
@@ -238,6 +243,10 @@ async function runFromConfig(parsed: ParsedArgs) {
   const baseDir = path.dirname(resolvedConfigPath)
   const baseTypesConfig = config.types
 
+  if (config.schemas.some((entry) => entry.experimental?.treaty?.output)) {
+    console.warn(treatyWarning)
+  }
+
   for (const entry of config.schemas) {
     const inputFile = resolvePath(entry.input, baseDir)
     const outputFile = resolvePath(entry.output, baseDir)
@@ -254,8 +263,8 @@ async function runFromConfig(parsed: ParsedArgs) {
       schemaVersion: entry.schemaVersion,
     })
 
-    if (entry.treatyOutput) {
-      const treatyFile = resolvePath(entry.treatyOutput, baseDir)
+    if (entry.experimental?.treaty?.output) {
+      const treatyFile = resolvePath(entry.experimental.treaty.output, baseDir)
       await generateTreatySingle({
         inputFile: outputFile,
         outputFile: treatyFile,
@@ -295,10 +304,34 @@ function validateConfig(config: unknown): asserts config is CliConfigFile {
     if (!entry || typeof entry !== "object") {
       throw new Error("Each schema entry must be an object")
     }
+    if ("treatyOutput" in entry) {
+      throw new Error(
+        "The treatyOutput config key was removed; use experimental.treaty.output instead"
+      )
+    }
     if (typeof entry.input !== "string" || typeof entry.output !== "string") {
       throw new Error("Each schema entry requires 'input' and 'output' paths")
     }
+    if ("experimental" in entry && !isValidExperimental(entry.experimental)) {
+      throw new Error("'experimental' must be { treaty?: { output: string } }")
+    }
   }
+}
+
+function isValidExperimental(value: unknown): boolean {
+  if (!isRecord(value)) return false
+  const { treaty, ...unknownKeys } = value
+  if (Object.keys(unknownKeys).length > 0) return false
+  if (treaty === undefined) return true
+  return (
+    isRecord(treaty) &&
+    typeof treaty.output === "string" &&
+    treaty.output !== ""
+  )
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function resolvePath(filePath: string, baseDir: string): string {

@@ -6,6 +6,7 @@ import {
   type OperationMeta,
 } from "./utils/treaty-tree"
 
+/** @experimental */
 export function generateTreatyModuleFromMetadata(
   metadata: Record<string, OperationMeta>,
   options: { importPath: string }
@@ -67,6 +68,7 @@ export function generateTreatyModuleFromMetadata(
   return lines.join("\n")
 }
 
+/** @experimental */
 export async function generateTreatyModule(options: {
   inputFile: string
   importPath: string

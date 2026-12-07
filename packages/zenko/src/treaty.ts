@@ -20,6 +20,7 @@ export type {
   TreatyUnexpectedSubtype,
 } from "./treaty-types"
 export { unwrap }
+/** @experimental */
 export const orThrow = unwrap
 export type {
   LeafCall,
@@ -46,6 +47,7 @@ const HTTP_METHODS = new Set([
 
 type AnyOp = AnyOperationDefinition
 
+/** @experimental */
 export type TreatyClientOptions = {
   fetch?: typeof fetch
 }
@@ -575,6 +577,7 @@ function createRouteTreeClient<const R extends TreatyRoutesConstraint>(config: {
   }) as TreatyRouteTreeClient<R>
 }
 
+/** @experimental */
 export function createTreatyClient<
   const T extends Record<string, AnyOp>,
   const TMeta extends Record<keyof T & string, TreatyOperationMeta>,
@@ -585,6 +588,7 @@ export function createTreatyClient<
   options?: TreatyClientOptions
 }): TreatyOperationsClient<T, TMeta>
 
+/** @experimental */
 export function createTreatyClient<
   const R extends TreatyRoutesConstraint,
 >(config: {
@@ -593,6 +597,7 @@ export function createTreatyClient<
   fetch?: typeof fetch
 }): TreatyRouteTreeClient<R>
 
+/** @experimental */
 export function createTreatyClient(
   config:
     | {

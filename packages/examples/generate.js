@@ -12,7 +12,8 @@ import {
   trainTravelYamlPath,
   fireblocksV2YamlPath,
 } from "@zenko/specs"
-import { generate, generateTreatyModule } from "zenko"
+import { generate } from "zenko"
+import { generateTreatyModule } from "zenko/treaty-generator"
 
 const specInputPaths = {
   "auth-api.yaml": authApiYamlPath,

@@ -7,6 +7,7 @@ export default defineConfig({
     cli: "src/cli.ts",
     types: "src/types.ts",
     treaty: "src/treaty.ts",
+    "treaty-generator": "src/treaty-generator.ts",
   },
 
   // Output both CJS and ESM formats

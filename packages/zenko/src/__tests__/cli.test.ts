@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeAll, afterAll } from "bun:test"
-import { execSync } from "child_process"
+import { execSync, spawnSync } from "child_process"
 import * as fs from "fs"
 import * as path from "path"
 import {
@@ -63,7 +63,7 @@ describe("CLI", () => {
 
     expect(output).toContain("Usage:")
     expect(output).toContain("zenko <input-file> <output-file>")
-    expect(output).toContain("zenko treaty <generated-ts-file> <output-file>")
+    expect(output).not.toContain("zenko treaty")
     expect(output).toContain("Options:")
     expect(output).toContain("--strict-dates")
     expect(output).toContain("--strict-numeric")
@@ -106,9 +106,17 @@ describe("CLI", () => {
     fs.writeFileSync(genPath, generate(spec))
     const outputPath = path.join(tempDir, "tictactoe.treaty.gen.ts")
 
-    execSync(`bun run ${cliPath} treaty ${genPath} ${outputPath}`, {
-      encoding: "utf8",
-    })
+    const result = spawnSync(
+      "bun",
+      ["run", cliPath, "treaty", genPath, outputPath],
+      { encoding: "utf8" }
+    )
+    expect(result.status).toBe(0)
+    expect(result.stderr.trim().split("\n")).toEqual([
+      "Warning: treaty generation is experimental and may change without notice.",
+    ])
+    expect(result.stdout).toContain(`Generated treaty client in ${outputPath}`)
+    expect(result.stdout).not.toContain("experimental")
 
     const output = fs.readFileSync(outputPath, "utf8")
     expect(output).toContain("export const operations = {")
@@ -168,16 +176,18 @@ describe("CLI", () => {
     }
     fs.writeFileSync(configPath, JSON.stringify(config, null, 2))
 
-    execSync(`bun run ${cliPath} --config ${configPath}`, {
+    const result = spawnSync("bun", ["run", cliPath, "--config", configPath], {
       encoding: "utf8",
     })
+    expect(result.status).toBe(0)
+    expect(result.stderr).toBe("")
 
     const output = fs.readFileSync(configOutput, "utf8")
     expect(output).toContain('import { z } from "zod"')
     expect(output).toContain("export const paths =")
   })
 
-  test("supports treatyOutput in config file", () => {
+  test("supports experimental.treaty.output and warns once per config run", () => {
     const cliPath = path.join(process.cwd(), "src/cli.ts")
     const petstorePath = petstoreYamlPath
 
@@ -192,21 +202,107 @@ describe("CLI", () => {
         {
           input: path.relative(configDir, petstorePath),
           output: "api.gen.ts",
-          treatyOutput: "api.treaty.gen.ts",
+          experimental: { treaty: { output: "api.treaty.gen.ts" } },
+        },
+        {
+          input: path.relative(configDir, petstorePath),
+          output: "second.gen.ts",
+          experimental: { treaty: { output: "second.treaty.gen.ts" } },
         },
       ],
     }
     fs.writeFileSync(configPath, JSON.stringify(config, null, 2))
 
-    execSync(`bun run ${cliPath} --config ${configPath}`, {
+    const result = spawnSync("bun", ["run", cliPath, "--config", configPath], {
       encoding: "utf8",
     })
+    expect(result.status).toBe(0)
+    expect(result.stderr.trim().split("\n")).toEqual([
+      "Warning: treaty generation is experimental and may change without notice.",
+    ])
+    expect(result.stdout).toContain(
+      `Generated treaty client in ${treatyOutput}`
+    )
+    expect(result.stdout).not.toContain("experimental")
 
     expect(fs.existsSync(configOutput)).toBe(true)
     expect(fs.existsSync(treatyOutput)).toBe(true)
     const treaty = fs.readFileSync(treatyOutput, "utf8")
     expect(treaty).toContain("export const treatyRoutes = {")
+    expect(
+      fs.readFileSync(path.join(configDir, "second.treaty.gen.ts"), "utf8")
+    ).toContain("export const treatyRoutes = {")
   })
+
+  test.each([
+    { treaty: { output: 42 } },
+    { treaty: { output: "" } },
+    { treaty: {} },
+    { treety: { output: "api.treaty.gen.ts" } },
+    "api.treaty.gen.ts",
+  ])(
+    "rejects an invalid experimental config (%j) before generating files",
+    (experimental) => {
+      const cliPath = path.join(process.cwd(), "src/cli.ts")
+      const configDir = path.join(tempDir, "invalid-experimental-config")
+      fs.mkdirSync(configDir, { recursive: true })
+      const configPath = path.join(configDir, "zenko.config.json")
+      fs.writeFileSync(
+        configPath,
+        JSON.stringify({
+          schemas: [
+            { input: petstoreYamlPath, output: "api.gen.ts", experimental },
+          ],
+        })
+      )
+
+      const result = spawnSync(
+        "bun",
+        ["run", cliPath, "--config", configPath],
+        { encoding: "utf8" }
+      )
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain(
+        "'experimental' must be { treaty?: { output: string } }"
+      )
+      expect(fs.existsSync(path.join(configDir, "api.gen.ts"))).toBe(false)
+    }
+  )
+
+  test.each(["api.treaty.gen.ts", ""])(
+    "rejects the removed treatyOutput key (%j) before generating files",
+    (treatyOutput) => {
+      const cliPath = path.join(process.cwd(), "src/cli.ts")
+      const configDir = path.join(tempDir, "legacy-treaty-config")
+      fs.mkdirSync(configDir, { recursive: true })
+      const configPath = path.join(configDir, "zenko.config.json")
+      fs.writeFileSync(
+        configPath,
+        JSON.stringify({
+          schemas: [
+            {
+              input: petstoreYamlPath,
+              output: "api.gen.ts",
+              treatyOutput,
+            },
+          ],
+        })
+      )
+
+      const result = spawnSync(
+        "bun",
+        ["run", cliPath, "--config", configPath],
+        {
+          encoding: "utf8",
+        }
+      )
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain("treatyOutput config key was removed")
+      expect(result.stderr).toContain("experimental.treaty.output")
+      expect(result.stdout).toBe("")
+      expect(fs.existsSync(path.join(configDir, "api.gen.ts"))).toBe(false)
+    }
+  )
 
   test("supports strict flags on single run", () => {
     const cliPath = path.join(process.cwd(), "src/cli.ts")

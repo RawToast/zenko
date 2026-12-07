@@ -1,6 +1,10 @@
-/** Nested route tree: segments, `:param` keys, and HTTP method leaves (see route proxy in treaty runtime). */
+/**
+ * Nested route tree: segments, `:param` keys, and HTTP method leaves (see route proxy in treaty runtime).
+ * @experimental
+ */
 export type RouteNode = Record<string, unknown>
 
+/** @experimental */
 export type TreatySuccess<TStatus extends number, TData> = {
   kind: "success"
   status: TStatus
@@ -9,7 +13,10 @@ export type TreatySuccess<TStatus extends number, TData> = {
   headers: Headers
 }
 
-/** Non-OK HTTP response (OpenAPI-mapped or raw error body). */
+/**
+ * Non-OK HTTP response (OpenAPI-mapped or raw error body).
+ * @experimental
+ */
 export type TreatyErrorResult<TSpecStatus extends string | number, TError> = {
   kind: "error"
   specStatus: TSpecStatus
@@ -19,9 +26,13 @@ export type TreatyErrorResult<TSpecStatus extends string | number, TError> = {
   headers: Headers
 }
 
+/** @experimental */
 export type TreatyUnexpectedSubtype = "transport" | "parse" | "other"
 
-/** Network failure, body validation/decoding failure, or other unexpected outcomes. */
+/**
+ * Network failure, body validation/decoding failure, or other unexpected outcomes.
+ * @experimental
+ */
 export type TreatyUnexpectedError =
   | {
       kind: "unexpectedError"
@@ -44,13 +55,19 @@ export type TreatyUnexpectedError =
       error: unknown
     }
 
-/** Discriminated union returned by treaty clients (`kind` narrows outcomes). */
+/**
+ * Discriminated union returned by treaty clients (`kind` narrows outcomes).
+ * @experimental
+ */
 export type TreatyResult<TData = unknown> =
   | TreatySuccess<number, TData>
   | TreatyErrorResult<string | number, unknown>
   | TreatyUnexpectedError
 
-/** @alias {@link TreatyResult} */
+/**
+ * @alias {@link TreatyResult}
+ * @experimental
+ */
 export type TreatyAnyResult<TData = unknown> = TreatyResult<TData>
 
 function unwrapErrorDetail(value: unknown): string {
@@ -79,6 +96,7 @@ function unwrapErrorDetail(value: unknown): string {
   }
 }
 
+/** @experimental */
 export function unwrap<T>(result: TreatyResult<T>): T {
   if (result.kind === "success") return result.data
 
