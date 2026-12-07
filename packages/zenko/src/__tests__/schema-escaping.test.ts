@@ -329,6 +329,11 @@ describe("inline specs", () => {
     expect(Status?.parse("future")).toBe("Unknown:future")
     expect(Shape?.parse("inherit")).toBe("inherit")
     expect(Shape?.parse("read")).toBe("Unknown:read")
+    expect(Shape?.parse({ enabled: false })).toEqual({ enabled: false })
+    expect(Shape?.parse(["read", "write"])).toEqual(["read", "write"])
+    expect(Shape?.parse("[object Object]")).toBe("[object Object]")
+    expect(Shape?.parse("read,write")).toBe("read,write")
+    expect(() => Shape?.parse({ enabled: true })).toThrow()
     expect(Retry?.parse("false")).toBe("false")
     expect(Status?.parse("1")).toBe("1")
     expect(Count?.parse(2)).toBe(2)
@@ -338,7 +343,7 @@ describe("inline specs", () => {
     expect(HttpStatus?.parse("999")).toBe("Unknown:999")
   })
 
-  test("structured enum members keep their 0.2.1 strings", async () => {
+  test("structured enum members match their real values", async () => {
     const policy = {
       type: ["string", "object"],
       properties: { seconds: { type: "integer" } },
@@ -351,27 +356,43 @@ describe("inline specs", () => {
         Access: { enum: ["inherit", ["read"], ["read", "write"]] },
         Limit: { enum: [1, { max: 2 }] },
         Settings: { type: "object", properties: { policy } },
+        Nested: { enum: [{ "a-b": [1, null, {}], c: [] }] },
       },
       "3.1.0"
     )
     fs.appendFileSync(
       file,
-      '\nexport const access: string = Access.parse("read,write");\n'
+      [
+        "",
+        "export const policy: CachePolicy = { seconds: 30 };",
+        'export const access: Access = ["read", "write"];',
+        "// @ts-expect-error the 0.2.1 string is not a member",
+        'export const legacy: Access = "read,write";',
+        "",
+      ].join("\n")
     )
     expectTypecheck(file)
-    const { CachePolicy, Access, Limit, Settings } = await load(file)
+    const { CachePolicy, Access, Limit, Settings, Nested } = await load(file)
     expect(parses(CachePolicy, "inherit")).toBe(true)
-    expect(parses(CachePolicy, "other")).toBe(false)
+    expect(parses(CachePolicy, { seconds: 30 })).toBe(true)
+    expect(parses(CachePolicy, "[object Object]")).toBe(false)
     expect(parses(CachePolicy, { seconds: 45 })).toBe(false)
-    expect(parses(Access, "read,write")).toBe(true)
-    expect(parses(Access, "unlisted")).toBe(false)
+    expect(parses(CachePolicy, { seconds: 30, extra: true })).toBe(false)
+    expect(parses(Access, ["read"])).toBe(true)
+    expect(parses(Access, ["read", "write"])).toBe(true)
+    expect(parses(Access, "read,write")).toBe(false)
+    expect(parses(Access, ["write", "read"])).toBe(false)
+    expect(parses(Access, ["read", "write", "admin"])).toBe(false)
     expect(parses(Limit, 1)).toBe(true)
+    expect(parses(Limit, { max: 2 })).toBe(true)
     expect(parses(Limit, "1")).toBe(false)
-    expect(parses(Settings, { policy: "inherit" })).toBe(true)
+    expect(parses(Settings, { policy: { seconds: 60 } })).toBe(true)
     expect(parses(Settings, { policy: { seconds: 45 } })).toBe(false)
+    expect(parses(Nested, { "a-b": [1, null, {}], c: [] })).toBe(true)
+    expect(parses(Nested, { "a-b": [1, null, { x: 1 }], c: [] })).toBe(false)
   })
 
-  test("inline enums keep their 0.2.1 shape", async () => {
+  test("inline enums and consts match their real values", async () => {
     const file = generateInline("inline-enums", {
       Wrapper: {
         type: "object",
@@ -380,24 +401,80 @@ describe("inline specs", () => {
           level: { enum: [1] },
           scope: { enum: [["read", "write"]] },
           limit: { enum: [{ max: 2 }] },
+          fixed: { const: { max: 2 } },
         },
         required: ["mode"],
+      },
+      Fixed: {
+        type: "object",
+        properties: { max: { type: "integer" } },
+        const: { max: 2 },
+      },
+      Agreed: {
+        const: { max: 2 },
+        allOf: [{ type: "object", properties: { max: { type: "integer" } } }],
+      },
+      Conflict: { const: "bad", allOf: [{ enum: ["good"] }] },
+      EnumSibling: { const: { max: 2 }, enum: [{ max: 1 }] },
+      RefSibling: { const: "a", $ref: "#/components/schemas/Letter" },
+      Letter: { type: "string", enum: ["x"] },
+      PrimitiveObject: { type: "object", const: "a" },
+      Plain: { type: "object", properties: { key: { type: "string" } } },
+      RefShape: {
+        $ref: "#/components/schemas/Plain",
+        type: "object",
+        properties: { key: { type: "string" } },
+        required: ["key"],
+        const: { key: "k" },
       },
     })
     fs.appendFileSync(
       file,
-      "\nexport const modes: readonly string[] = Wrapper.shape.mode.options;\n"
+      [
+        "",
+        'export const scope: Wrapper["scope"] = ["read", "write"];',
+        "// @ts-expect-error a one-member array enum is the whole array",
+        'export const item: Wrapper["scope"] = "write";',
+        "",
+      ].join("\n")
     )
     expectTypecheck(file)
-    const { Wrapper } = await load(file)
-    expect(parses(Wrapper, { mode: "[object Object]", level: 1 })).toBe(true)
-    expect(parses(Wrapper, { level: "1" })).toBe(false)
-    expect(parses(Wrapper, { mode: "[object Object]", scope: "write" })).toBe(
-      true
-    )
+    const {
+      Wrapper,
+      Fixed,
+      Agreed,
+      Conflict,
+      EnumSibling,
+      RefSibling,
+      PrimitiveObject,
+      RefShape,
+    } = await load(file)
+    const mode = { seconds: 30 }
     expect(
-      parses(Wrapper, { mode: "[object Object]", limit: "[object Object]" })
+      parses(Wrapper, {
+        mode,
+        level: 1,
+        scope: ["read", "write"],
+        limit: { max: 2 },
+        fixed: { max: 2 },
+      })
     ).toBe(true)
+    expect(parses(Wrapper, { mode: "[object Object]" })).toBe(false)
+    expect(parses(Wrapper, { mode, level: "1" })).toBe(false)
+    expect(parses(Wrapper, { mode, scope: "write" })).toBe(false)
+    expect(parses(Wrapper, { mode, limit: "[object Object]" })).toBe(false)
+    expect(parses(Wrapper, { mode, fixed: { max: 3 } })).toBe(false)
+    expect(parses(Fixed, { max: 2 })).toBe(true)
+    expect(parses(Fixed, { max: 3 })).toBe(false)
+    expect(parses(Agreed, { max: 2 })).toBe(true)
+    expect(parses(Agreed, { max: 3 })).toBe(false)
+    expect(parses(Agreed, { max: 2, extra: 1 })).toBe(false)
+    expect(parses(Conflict, "bad")).toBe(false)
+    expect(parses(Conflict, "good")).toBe(false)
+    expect(parses(EnumSibling, { max: 2 })).toBe(false)
+    expect(parses(RefSibling, "a")).toBe(false)
+    expect(parses(PrimitiveObject, "a")).toBe(false)
+    expect(parses(RefShape, {})).toBe(false)
   })
 
   test("an empty open enum accepts every string as unknown", async () => {
@@ -577,12 +654,14 @@ describe("inline specs", () => {
     })
     expectTypecheck(file)
     const { Box } = await load(file)
-    const defaults = { nullableMap: null, literal: null }
+    const defaults = { nullableMap: null, excluded: null }
     expect(Box?.safeParse({})).toEqual({ success: true, data: defaults })
     expect(parses(Box, defaults)).toBe(true)
     expect(parses(Box, { map: { key: null } })).toBe(true)
     expect(parses(Box, { map: null })).toBe(false)
-    expect(parses(Box, { excluded: null })).toBe(false)
+    expect(parses(Box, { literal: null })).toBe(false)
+    expect(parses(Box, { literal: [null, "ok"] })).toBe(true)
+    expect(parses(Box, { excluded: [null, "ok"] })).toBe(false)
   })
 
   test("a negated reference to a nullable parent skips the null default", async () => {

@@ -116,16 +116,14 @@ export function generateZodSchema(
   ) {
     const knownName = options.names?.enumKnown(name) ?? `${name}Known`
     const p = escapeTemplateText(options.openEnumPrefix)
-    // 0.2.1 matched every member by its string form; numbers and booleans
-    // now also match as themselves.
+    // 0.2.1 matched every member by its string form; other members now
+    // also match as themselves.
     const known = enumValues
       .map((value) => JSON.stringify(legacyEnumString(value)))
       .join(", ")
     const members = knownValues
-      .filter(
-        (value) => isPrimitiveConstValue(value) && typeof value !== "string"
-      )
-      .map((value) => `z.literal(${JSON.stringify(value)})`)
+      .filter((value) => typeof value !== "string")
+      .map(buildExactValue)
     const unknownString = `z.string().transform((v): \`${p}\${string}\` => \`${p}\${v}\`)`
     // One flat union: chained .or() nests a type per member, which a long
     // numeric enum turns into TS2589. The first two options stay where 0.2.1
@@ -175,6 +173,16 @@ function buildNamedZodType(
     return zodBuild(buildEnum(schema.enum), schema.enum.includes(null))
   }
 
+  // The builders below ignore an object or array const. OpenAPI 3.0 ignores
+  // keywords next to $ref.
+  if (
+    schema.const !== null &&
+    typeof schema.const === "object" &&
+    !schema.$ref
+  ) {
+    return zodBuild(buildExactValue(schema.const), false)
+  }
+
   if (schema.allOf && Array.isArray(schema.allOf)) {
     return buildAllOf(schema, options, nameMap, schemaRegistry, name)
   }
@@ -215,27 +223,35 @@ function isStringEnum(values: unknown): values is string[] {
 }
 
 /**
- * The values an enum matches. Numbers, booleans and null match as
- * themselves; objects and arrays keep the string 0.2.1 matched them by.
+ * Builds a Zod type matching exactly one JSON value, compared the way JSON
+ * Schema compares `const` and `enum` members: arrays by length and items,
+ * objects by their full key set.
  */
-function enumMembers(values: unknown[]): unknown[] {
-  return values.map((value) =>
-    isPrimitiveConstValue(value) ? value : legacyEnumString(value)
-  )
+function buildExactValue(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `z.tuple([${value.map(buildExactValue).join(", ")}])`
+  }
+  if (value !== null && typeof value === "object") {
+    const shape = Object.entries(value).map(
+      ([key, item]) => `${formatPropertyName(key)}: ${buildExactValue(item)}`
+    )
+    return shape.length === 0
+      ? "z.strictObject({})"
+      : `z.strictObject({ ${shape.join(", ")} })`
+  }
+  return `z.literal(${JSON.stringify(value)})`
 }
 
 /**
  * Builds a Zod type for an OpenAPI `enum`. String enums become `z.enum`;
- * enums with numbers, booleans or null become a union of literals.
+ * other enums become a union of exact values.
  */
 function buildEnum(values: unknown[]): string {
-  const members = enumMembers(values)
-  const literals = members.map((value) => JSON.stringify(value))
-  if (isStringEnum(members)) {
-    return `z.enum([${literals.join(", ")}])`
+  if (isStringEnum(values)) {
+    return `z.enum([${values.map((value) => JSON.stringify(value)).join(", ")}])`
   }
-  if (literals.length === 1) return `z.literal(${literals[0]})`
-  return `z.union([${literals.map((literal) => `z.literal(${literal})`).join(", ")}])`
+  if (values.length === 1) return buildExactValue(values[0])
+  return `z.union([${values.map(buildExactValue).join(", ")}])`
 }
 
 /** Escapes text for use inside a template literal or template type. */
@@ -826,28 +842,16 @@ function buildZodType(
     )
   }
 
-  if (schema.const !== undefined && isPrimitiveConstValue(schema.const)) {
-    return zodBuild(
-      `z.literal(${JSON.stringify(schema.const)})`,
-      schema.const === null
-    )
+  if (schema.const !== undefined) {
+    return zodBuild(buildExactValue(schema.const), schema.const === null)
   }
 
   if (Array.isArray(schema.enum)) {
-    if (schema.enum.length === 1) {
-      // Zod 4 reads an array of primitives as one literal per item.
-      const [member] = schema.enum
-      const literal =
-        isPrimitiveConstValue(member) ||
-        (Array.isArray(member) && member.every(isPrimitiveConstValue))
-          ? member
-          : legacyEnumString(member)
-      return zodBuild(
-        `z.literal(${JSON.stringify(literal)})`,
-        Array.isArray(literal) ? literal.includes(null) : literal === null
-      )
-    }
-    return zodBuild(buildEnum(schema.enum), schema.enum.includes(null))
+    const code =
+      schema.enum.length === 1
+        ? buildExactValue(schema.enum[0])
+        : buildEnum(schema.enum)
+    return zodBuild(code, schema.enum.includes(null))
   }
 
   if (schema.not) {

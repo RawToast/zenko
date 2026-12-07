@@ -193,7 +193,7 @@ describe("Complex Composition", () => {
     )
   })
 
-  test("does not emit z.literal for non-primitive const", () => {
+  test("matches a non-primitive const as an exact object", () => {
     const specContent = `openapi: 3.0.0
 info:
   title: Const Object Test
@@ -212,7 +212,9 @@ components:
     const specYaml = parseYaml(specContent) as OpenAPISpec
     const result = generate(specYaml)
 
-    expect(result).toContain("export const ConstObject = z.object({")
+    expect(result).toContain(
+      'export const ConstObject = z.strictObject({ foo: z.literal("bar") })'
+    )
     expect(result).not.toContain("z.literal({")
   })
 
