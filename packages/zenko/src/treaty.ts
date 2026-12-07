@@ -90,10 +90,11 @@ function buildQueryString(query: Record<string, unknown>): string {
  */
 function isJsonContentType(contentType: string): boolean {
   const mediaType = contentType.split(/[;,]/)[0]?.trim().toLowerCase() ?? ""
-  return (
-    mediaType === "application/json" ||
-    (mediaType.includes("/") && mediaType.endsWith("+json"))
-  )
+  const [type, subtype, ...rest] = mediaType.split("/")
+  if (!type || !subtype || rest.length > 0) return false
+  if (mediaType === "application/json") return true
+  // A structured suffix needs a subtype name before it.
+  return subtype.length > "+json".length && subtype.endsWith("+json")
 }
 
 async function readRawBody(response: Response): Promise<string> {
