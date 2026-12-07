@@ -1322,10 +1322,24 @@ describe("inline specs", () => {
           },
         ],
       },
+      // The allOf emits `$ref` and `required` as one part, which is Base.
+      AllOfAlias: {
+        $ref: "#/components/schemas/Base",
+        allOf: [{ type: "object" }],
+        required: ["x"],
+      },
+      AllOfWrapper: {
+        allOf: [
+          { $ref: "#/components/schemas/AllOfAlias" },
+          { type: "object", properties: { x: { type: "string" } } },
+        ],
+      },
     })
     expectTypecheck(file)
-    const { Wrapper } = await load(file)
+    const { Wrapper, AllOfAlias, AllOfWrapper } = await load(file)
     expect(parses(Wrapper, {})).toBe(true)
+    expect(parses(AllOfAlias, {})).toBe(true)
+    expect(parses(AllOfWrapper, {})).toBe(true)
   })
 
   test("a component built as an object keeps its required list next to a $ref", async () => {

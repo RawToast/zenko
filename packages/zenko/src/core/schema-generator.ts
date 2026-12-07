@@ -566,29 +566,28 @@ function getRequiredFromSchema(
     return []
   }
   visited.add(resolved)
-  // A component with a $ref and no allOf or object keywords is emitted as the
-  // referenced schema, so its own required list does not apply.
-  if (
-    resolved.$ref &&
-    !Array.isArray(resolved.allOf) &&
-    resolved.type !== "object" &&
-    resolved.properties === undefined
-  ) {
-    return getRequiredFromSchema(resolved, schemaRegistry, visited)
+
+  if (!Array.isArray(resolved.allOf)) {
+    // A component with a $ref and no object keywords is emitted as the
+    // referenced schema, so its own required list does not apply.
+    if (
+      resolved.$ref &&
+      resolved.type !== "object" &&
+      resolved.properties === undefined
+    ) {
+      return getRequiredFromSchema(resolved, schemaRegistry, visited)
+    }
+    return Array.isArray(resolved.required) ? [...resolved.required] : []
   }
 
-  const required = new Set<string>(
-    Array.isArray(resolved.required) ? resolved.required : []
-  )
-
-  if (Array.isArray(resolved.allOf)) {
-    for (const part of buildAllOfSchemas(resolved)) {
-      for (const prop of getRequiredFromSchema(part, schemaRegistry, visited)) {
-        required.add(prop)
-      }
+  // An allOf emits its other keywords, `required` included, as one more
+  // part, and a part with a $ref is emitted as the referenced schema.
+  const required = new Set<string>()
+  for (const part of buildAllOfSchemas(resolved)) {
+    for (const prop of getRequiredFromSchema(part, schemaRegistry, visited)) {
+      required.add(prop)
     }
   }
-
   return [...required]
 }
 
