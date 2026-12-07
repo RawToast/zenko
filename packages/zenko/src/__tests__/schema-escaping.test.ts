@@ -1864,6 +1864,1399 @@ describe("allOf with validators that cannot be merged", () => {
   })
 })
 
+describe("nullable headers", () => {
+  test("accepts null for nullable headers in OAS 3.0 across refs, compositions and coercion", async () => {
+    const file = path.join(tempDir, "nullable-headers-oas30.ts")
+    const spec = {
+      openapi: "3.0.3",
+      info: { title: "Nullable headers OAS 3.0", version: "1.0.0" },
+      paths: {
+        "/items": {
+          get: {
+            operationId: "listItems",
+            parameters: [
+              {
+                name: "X-Nullable-Str",
+                in: "header",
+                required: true,
+                schema: { type: "string", nullable: true },
+              },
+              {
+                name: "X-Nullable-Int",
+                in: "header",
+                required: true,
+                schema: { type: "integer", nullable: true },
+              },
+              {
+                name: "X-Nullable-Bool",
+                in: "header",
+                required: true,
+                schema: { type: "boolean", nullable: true },
+              },
+              {
+                name: "X-Nullable-Arr",
+                in: "header",
+                required: true,
+                schema: {
+                  type: "array",
+                  nullable: true,
+                  items: { type: "string" },
+                },
+              },
+              {
+                name: "X-Nullable-Items",
+                in: "header",
+                required: true,
+                schema: {
+                  type: "array",
+                  items: { type: "string", nullable: true },
+                },
+              },
+              {
+                name: "X-OneOf-Null",
+                in: "header",
+                required: true,
+                schema: { oneOf: [{ type: "string" }, { type: "null" }] },
+              },
+              {
+                name: "X-OneOf-Sibling-Str",
+                in: "header",
+                required: true,
+                schema: {
+                  type: "string",
+                  oneOf: [{ type: "string" }, { type: "null" }],
+                },
+              },
+              {
+                name: "X-OneOf-Bool-Str",
+                in: "header",
+                required: true,
+                schema: {
+                  oneOf: [{ type: "boolean" }, { type: "string" }],
+                },
+              },
+              {
+                name: "X-Ref-Nullable",
+                in: "header",
+                required: true,
+                schema: { $ref: "#/components/schemas/NullableToken" },
+              },
+              {
+                name: "X-Ref-Int",
+                in: "header",
+                required: true,
+                schema: { $ref: "#/components/schemas/Count" },
+              },
+              {
+                name: "X-Ref-Sibling-Ignored",
+                in: "header",
+                required: true,
+                schema: {
+                  $ref: "#/components/schemas/Token",
+                  nullable: true,
+                },
+              },
+              {
+                name: "X-AllOf-Nullable",
+                in: "header",
+                required: true,
+                schema: {
+                  allOf: [{ $ref: "#/components/schemas/Token" }],
+                  nullable: true,
+                },
+              },
+              {
+                name: "X-AllOf-Doc",
+                in: "header",
+                required: true,
+                schema: {
+                  allOf: [
+                    { $ref: "#/components/schemas/NullableToken" },
+                    { description: "documented" },
+                  ],
+                },
+              },
+              {
+                name: "X-AllOf-NullOnly",
+                in: "header",
+                required: true,
+                schema: {
+                  allOf: [{ type: "null" }, { type: "string", nullable: true }],
+                },
+              },
+              {
+                name: "X-AllOf-NonNull-Int",
+                in: "header",
+                required: true,
+                schema: {
+                  allOf: [
+                    { type: "integer", nullable: true },
+                    { type: "integer" },
+                  ],
+                },
+              },
+              {
+                name: "X-AllOf-NonNull-Str",
+                in: "header",
+                required: true,
+                schema: {
+                  allOf: [
+                    { type: "string", nullable: true },
+                    { type: "string" },
+                  ],
+                },
+              },
+            ],
+            responses: { "204": { description: "ok" } },
+          },
+        },
+      },
+      components: {
+        schemas: {
+          Token: { type: "string" },
+          Count: { type: "integer" },
+          NullableToken: { type: "string", nullable: true },
+        },
+      },
+    } as unknown as OpenAPISpec
+    fs.writeFileSync(file, generate(spec))
+    expectTypecheck(file)
+    const { headerSchemas } = (await import(file)) as {
+      headerSchemas: { listItems: Parser }
+    }
+    const base = {
+      "X-Nullable-Str": null,
+      "X-Nullable-Int": null,
+      "X-Nullable-Bool": null,
+      "X-Nullable-Arr": null,
+      "X-Nullable-Items": ["a", null],
+      "X-OneOf-Null": null,
+      "X-OneOf-Sibling-Str": "ok",
+      "X-OneOf-Bool-Str": "false",
+      "X-Ref-Nullable": null,
+      "X-Ref-Int": "7",
+      "X-Ref-Sibling-Ignored": "tok",
+      "X-AllOf-Nullable": null,
+      "X-AllOf-Doc": null,
+      "X-AllOf-NullOnly": null,
+      "X-AllOf-NonNull-Int": "3",
+      "X-AllOf-NonNull-Str": "v",
+    }
+    expect(headerSchemas.listItems.safeParse(base)).toEqual({
+      success: true,
+      data: {
+        ...base,
+        "X-Ref-Int": 7,
+        "X-AllOf-NonNull-Int": 3,
+      },
+    })
+    expect(
+      headerSchemas.listItems.safeParse({
+        ...base,
+        "X-Nullable-Str": "ok",
+        "X-Nullable-Int": "42",
+        "X-Nullable-Bool": "true",
+        "X-Nullable-Arr": ["x"],
+        "X-OneOf-Null": "v",
+        "X-OneOf-Bool-Str": false,
+      })
+    ).toEqual({
+      success: true,
+      data: {
+        ...base,
+        "X-Nullable-Str": "ok",
+        "X-Nullable-Int": 42,
+        "X-Nullable-Bool": true,
+        "X-Nullable-Arr": ["x"],
+        "X-OneOf-Null": "v",
+        "X-OneOf-Bool-Str": false,
+        "X-Ref-Int": 7,
+        "X-AllOf-NonNull-Int": 3,
+      },
+    })
+    // Required nullable headers reject undefined (including booleans)
+    expect(
+      parses(headerSchemas.listItems, { ...base, "X-Nullable-Str": undefined })
+    ).toBe(false)
+    expect(
+      parses(headerSchemas.listItems, { ...base, "X-Nullable-Bool": undefined })
+    ).toBe(false)
+    // Non-nullable array with nullable items still rejects null array
+    expect(
+      parses(headerSchemas.listItems, { ...base, "X-Nullable-Items": null })
+    ).toBe(false)
+    // Sibling type restriction narrows union nullability
+    expect(
+      parses(headerSchemas.listItems, { ...base, "X-OneOf-Sibling-Str": null })
+    ).toBe(false)
+    // Non-nullable union with coercing branch rejects null
+    expect(
+      parses(headerSchemas.listItems, { ...base, "X-OneOf-Bool-Str": null })
+    ).toBe(false)
+    // Non-nullable numeric $ref rejects null instead of coercing to 0
+    expect(
+      parses(headerSchemas.listItems, { ...base, "X-Ref-Int": null })
+    ).toBe(false)
+    // Sibling nullable next to $ref is ignored in OAS 3.0
+    expect(
+      parses(headerSchemas.listItems, {
+        ...base,
+        "X-Ref-Sibling-Ignored": null,
+      })
+    ).toBe(false)
+    // allOf with a null-only branch rejects non-null strings
+    expect(
+      parses(headerSchemas.listItems, { ...base, "X-AllOf-NullOnly": "bad" })
+    ).toBe(false)
+    // allOf with a non-nullable branch rejects null (including numeric coercion)
+    expect(
+      parses(headerSchemas.listItems, { ...base, "X-AllOf-NonNull-Int": null })
+    ).toBe(false)
+    expect(
+      parses(headerSchemas.listItems, { ...base, "X-AllOf-NonNull-Str": null })
+    ).toBe(false)
+  })
+
+  test("handles OAS 3.1 type arrays, allOf narrowing and $ref sibling constraints on headers", async () => {
+    const file = path.join(tempDir, "nullable-headers-oas31.ts")
+    const spec = {
+      openapi: "3.1.0",
+      info: { title: "Nullable headers OAS 3.1", version: "1.0.0" },
+      paths: {
+        "/items": {
+          get: {
+            operationId: "listItems",
+            parameters: [
+              {
+                name: "X-Type-Array",
+                in: "header",
+                required: true,
+                schema: { type: ["integer", "null"] },
+              },
+              {
+                name: "X-Null-Only",
+                in: "header",
+                required: true,
+                schema: { type: "null" },
+              },
+              {
+                name: "X-Ref-Narrowed",
+                in: "header",
+                required: true,
+                schema: {
+                  $ref: "#/components/schemas/MaybeToken",
+                  type: "string",
+                },
+              },
+              {
+                name: "X-AllOf-NullOnly",
+                in: "header",
+                required: true,
+                schema: {
+                  allOf: [{ type: ["string", "null"] }, { type: "null" }],
+                },
+              },
+              {
+                name: "X-AllOf-Enum-NonNull",
+                in: "header",
+                required: true,
+                schema: {
+                  allOf: [{ type: ["string", "null"] }, { enum: ["on"] }],
+                },
+              },
+              {
+                name: "X-AllOf-Int-NonNull",
+                in: "header",
+                required: true,
+                schema: {
+                  allOf: [{ type: "integer" }, { type: ["integer", "null"] }],
+                },
+              },
+              {
+                name: "X-Ref-BoolStr-Narrowed",
+                in: "header",
+                required: true,
+                schema: {
+                  $ref: "#/components/schemas/BoolOrStr",
+                  type: "string",
+                },
+              },
+              {
+                name: "X-AllOf-Order-Narrow",
+                in: "header",
+                required: true,
+                schema: {
+                  allOf: [
+                    { type: ["number", "string", "null"] },
+                    { type: "number" },
+                  ],
+                },
+              },
+              {
+                name: "X-Enum-Overrides-NullType",
+                in: "header",
+                required: true,
+                schema: {
+                  type: ["string", "null"],
+                  enum: ["on"],
+                },
+              },
+              {
+                name: "X-Nested-Union-Coerce",
+                in: "header",
+                required: true,
+                schema: {
+                  oneOf: [
+                    { oneOf: [{ type: "boolean" }, { type: "string" }] },
+                    { type: "array", items: { type: "string" } },
+                  ],
+                },
+              },
+              {
+                name: "X-Nested-AnyOf-Int",
+                in: "header",
+                required: true,
+                schema: {
+                  anyOf: [{ oneOf: [{ type: "integer" }, { type: "string" }] }],
+                },
+              },
+              {
+                name: "X-Nullable-Bool-Union",
+                in: "header",
+                required: true,
+                schema: {
+                  type: ["boolean", "string", "null"],
+                },
+              },
+            ],
+            responses: { "204": { description: "ok" } },
+          },
+        },
+        "/impossible": {
+          get: {
+            operationId: "impossibleHeader",
+            parameters: [
+              {
+                name: "X-Impossible",
+                in: "header",
+                required: true,
+                schema: {
+                  oneOf: [{ allOf: [{ type: "null" }, { type: "string" }] }],
+                },
+              },
+            ],
+            responses: { "204": { description: "ok" } },
+          },
+        },
+      },
+      components: {
+        schemas: {
+          MaybeToken: { type: ["string", "null"] },
+          BoolOrStr: { type: ["string", "boolean", "null"] },
+        },
+      },
+    } as unknown as OpenAPISpec
+    fs.writeFileSync(file, generate(spec))
+    expectTypecheck(file)
+    const { headerSchemas } = (await import(file)) as {
+      headerSchemas: { listItems: Parser; impossibleHeader: Parser }
+    }
+    const base = {
+      "X-Type-Array": null,
+      "X-Null-Only": null,
+      "X-Ref-Narrowed": "tok",
+      "X-AllOf-NullOnly": null,
+      "X-AllOf-Enum-NonNull": "on",
+      "X-AllOf-Int-NonNull": "5",
+      "X-Ref-BoolStr-Narrowed": "ok",
+      "X-AllOf-Order-Narrow": "4",
+      "X-Enum-Overrides-NullType": "on",
+      "X-Nested-Union-Coerce": "hi",
+      "X-Nested-AnyOf-Int": "hi",
+      "X-Nullable-Bool-Union": null,
+    }
+    expect(headerSchemas.listItems.safeParse(base)).toEqual({
+      success: true,
+      data: {
+        ...base,
+        "X-AllOf-Int-NonNull": 5,
+        "X-AllOf-Order-Narrow": 4,
+      },
+    })
+    expect(
+      headerSchemas.listItems.safeParse({
+        ...base,
+        "X-Type-Array": "9",
+        "X-Nullable-Bool-Union": "false",
+      })
+    ).toEqual({
+      success: true,
+      data: {
+        ...base,
+        "X-Type-Array": 9,
+        "X-AllOf-Int-NonNull": 5,
+        "X-AllOf-Order-Narrow": 4,
+        "X-Nullable-Bool-Union": "false",
+      },
+    })
+    expect(
+      parses(headerSchemas.listItems, { ...base, "X-Ref-Narrowed": null })
+    ).toBe(false)
+    expect(
+      parses(headerSchemas.listItems, { ...base, "X-AllOf-NullOnly": "text" })
+    ).toBe(false)
+    expect(
+      parses(headerSchemas.listItems, { ...base, "X-AllOf-Enum-NonNull": null })
+    ).toBe(false)
+    expect(
+      parses(headerSchemas.listItems, { ...base, "X-AllOf-Int-NonNull": null })
+    ).toBe(false)
+    // OAS 3.1 $ref sibling type narrows out boolean and null
+    expect(
+      parses(headerSchemas.listItems, {
+        ...base,
+        "X-Ref-BoolStr-Narrowed": true,
+      })
+    ).toBe(false)
+    expect(
+      parses(headerSchemas.listItems, {
+        ...base,
+        "X-Ref-BoolStr-Narrowed": null,
+      })
+    ).toBe(false)
+    // Header allOf intersects types regardless of part order
+    expect(
+      parses(headerSchemas.listItems, {
+        ...base,
+        "X-AllOf-Order-Narrow": "abc",
+      })
+    ).toBe(false)
+    expect(
+      parses(headerSchemas.listItems, {
+        ...base,
+        "X-AllOf-Order-Narrow": null,
+      })
+    ).toBe(false)
+    // Enum excluding null narrows nullable type array
+    expect(
+      parses(headerSchemas.listItems, {
+        ...base,
+        "X-Enum-Overrides-NullType": null,
+      })
+    ).toBe(false)
+    // Nested unions keep non-null coercion guards
+    expect(
+      parses(headerSchemas.listItems, {
+        ...base,
+        "X-Nested-Union-Coerce": null,
+      })
+    ).toBe(false)
+    expect(
+      parses(headerSchemas.listItems, {
+        ...base,
+        "X-Nested-AnyOf-Int": null,
+      })
+    ).toBe(false)
+    // Required nullable boolean union rejects undefined
+    expect(
+      parses(headerSchemas.listItems, {
+        ...base,
+        "X-Nullable-Bool-Union": undefined,
+      })
+    ).toBe(false)
+    // Union of only impossible branches stays z.never()
+    expect(
+      parses(headerSchemas.impossibleHeader, { "X-Impossible": "abc" })
+    ).toBe(false)
+    expect(
+      parses(headerSchemas.impossibleHeader, { "X-Impossible": null })
+    ).toBe(false)
+  })
+
+  test("preserves unconstrained nullability, array branch unions, boolean schemas and number+boolean order on headers", async () => {
+    const file = path.join(tempDir, "nullable-headers-r3.ts")
+    const spec = {
+      openapi: "3.1.0",
+      info: { title: "Header edge cases", version: "1.0.0" },
+      paths: {
+        "/edge": {
+          get: {
+            operationId: "edgeHeaders",
+            parameters: [
+              {
+                name: "X-Unconstrained-Null",
+                in: "header",
+                required: true,
+                schema: { anyOf: [{}, { type: "null" }] },
+              },
+              {
+                name: "X-Array-Union",
+                in: "header",
+                required: true,
+                schema: {
+                  anyOf: [
+                    { type: "array", items: { type: "string" } },
+                    { type: "array", items: { type: "null" } },
+                  ],
+                },
+              },
+              {
+                name: "X-AnyOf-False",
+                in: "header",
+                required: true,
+                schema: { anyOf: [{ type: ["string", "null"] }, false] },
+              },
+              {
+                name: "X-Num-Bool-Null",
+                in: "header",
+                required: true,
+                schema: { type: ["number", "boolean", "null"] },
+              },
+            ],
+            responses: { "204": { description: "ok" } },
+          },
+        },
+        "/false": {
+          get: {
+            operationId: "allOfFalse",
+            parameters: [
+              {
+                name: "X-AllOf-False",
+                in: "header",
+                required: true,
+                schema: { allOf: [{ type: ["string", "null"] }, false] },
+              },
+            ],
+            responses: { "204": { description: "ok" } },
+          },
+        },
+      },
+    } as unknown as OpenAPISpec
+    fs.writeFileSync(file, generate(spec))
+    expectTypecheck(file)
+    const { headerSchemas } = (await import(file)) as {
+      headerSchemas: { edgeHeaders: Parser; allOfFalse: Parser }
+    }
+    const base = {
+      "X-Unconstrained-Null": null,
+      "X-Array-Union": ["hi"],
+      "X-AnyOf-False": null,
+      "X-Num-Bool-Null": true,
+    }
+    expect(headerSchemas.edgeHeaders.safeParse(base)).toEqual({
+      success: true,
+      data: base,
+    })
+    expect(
+      headerSchemas.edgeHeaders.safeParse({
+        ...base,
+        "X-Array-Union": [null],
+        "X-Num-Bool-Null": "42",
+      })
+    ).toEqual({
+      success: true,
+      data: {
+        ...base,
+        "X-Array-Union": [null],
+        "X-Num-Bool-Null": 42,
+      },
+    })
+    // Mixed array elements that match neither array branch are rejected
+    expect(
+      parses(headerSchemas.edgeHeaders, {
+        ...base,
+        "X-Array-Union": ["hi", null],
+      })
+    ).toBe(false)
+    // Required nullable number+boolean rejects undefined
+    expect(
+      parses(headerSchemas.edgeHeaders, {
+        ...base,
+        "X-Num-Bool-Null": undefined,
+      })
+    ).toBe(false)
+    // allOf with `false` schema rejects everything including null
+    expect(parses(headerSchemas.allOfFalse, { "X-AllOf-False": null })).toBe(
+      false
+    )
+    expect(parses(headerSchemas.allOfFalse, { "X-AllOf-False": "ok" })).toBe(
+      false
+    )
+  })
+
+  for (const optionalType of ["optional", "nullable", "nullish"] as const) {
+    test(`optional nullable header avoids double nullable (${optionalType})`, async () => {
+      const file = path.join(tempDir, `nullable-header-${optionalType}.ts`)
+      const spec = {
+        openapi: "3.0.3",
+        info: { title: "Optional nullable header", version: "1.0.0" },
+        paths: {
+          "/ping": {
+            get: {
+              operationId: "ping",
+              parameters: [
+                {
+                  name: "X-Trace",
+                  in: "header",
+                  required: false,
+                  schema: { type: "string", nullable: true },
+                },
+              ],
+              responses: { "204": { description: "ok" } },
+            },
+          },
+        },
+      } as unknown as OpenAPISpec
+      const code = generate(spec, { types: { optionalType } })
+      expect(code).not.toContain(".nullable().nullable()")
+      expect(code).not.toContain(".nullable().nullish()")
+      fs.writeFileSync(file, code)
+      expectTypecheck(file)
+      const { headerSchemas } = (await import(file)) as {
+        headerSchemas: { ping: Parser }
+      }
+      expect(parses(headerSchemas.ping, { "X-Trace": "abc" })).toBe(true)
+      expect(parses(headerSchemas.ping, { "X-Trace": null })).toBe(true)
+      expect(parses(headerSchemas.ping, {})).toBe(optionalType !== "nullable")
+    })
+  }
+
+  test("Swagger 2 x-nullable header parameter accepts null", async () => {
+    const file = path.join(tempDir, "swagger-nullable-header.ts")
+    const swagger = {
+      swagger: "2.0",
+      info: { title: "Swagger nullable header", version: "1.0.0" },
+      paths: {
+        "/ping": {
+          get: {
+            operationId: "ping",
+            parameters: [
+              {
+                name: "X-Tenant",
+                in: "header",
+                type: "string",
+                required: true,
+                "x-nullable": true,
+              },
+            ],
+            responses: { "204": { description: "ok" } },
+          },
+        },
+      },
+    } as unknown as OpenAPISpec
+    fs.writeFileSync(file, generate(swagger))
+    expectTypecheck(file)
+    const { headerSchemas } = (await import(file)) as {
+      headerSchemas: { ping: Parser }
+    }
+    expect(parses(headerSchemas.ping, { "X-Tenant": "acme" })).toBe(true)
+    expect(parses(headerSchemas.ping, { "X-Tenant": null })).toBe(true)
+    expect(parses(headerSchemas.ping, {})).toBe(false)
+  })
+})
+
+describe("named type: object with oneOf", () => {
+  test("preserves oneOf, discriminator, nullable and sibling properties on named object schemas", async () => {
+    const file = generateInline("named-object-oneof", {
+      Cat: {
+        type: "object",
+        required: ["kind", "meows"],
+        properties: {
+          kind: { type: "string", enum: ["cat"] },
+          meows: { type: "boolean" },
+        },
+      },
+      Dog: {
+        type: "object",
+        required: ["kind", "barks"],
+        properties: {
+          kind: { type: "string", enum: ["dog"] },
+          barks: { type: "boolean" },
+        },
+      },
+      Pet: {
+        type: "object",
+        oneOf: [
+          { $ref: "#/components/schemas/Cat" },
+          { $ref: "#/components/schemas/Dog" },
+        ],
+      },
+      DiscriminatedPet: {
+        type: "object",
+        discriminator: { propertyName: "kind" },
+        oneOf: [
+          { $ref: "#/components/schemas/Cat" },
+          { $ref: "#/components/schemas/Dog" },
+        ],
+      },
+      NullablePet: {
+        type: "object",
+        nullable: true,
+        oneOf: [
+          { $ref: "#/components/schemas/Cat" },
+          { $ref: "#/components/schemas/Dog" },
+        ],
+      },
+      Event: {
+        type: "object",
+        required: ["id"],
+        properties: {
+          id: { type: "string" },
+        },
+        oneOf: [
+          {
+            type: "object",
+            required: ["a"],
+            properties: { a: { type: "string" } },
+          },
+          {
+            type: "object",
+            required: ["b"],
+            properties: { b: { type: "number" } },
+          },
+        ],
+      },
+      StrictObjectOneOf: {
+        type: "object",
+        oneOf: [
+          { type: "string" },
+          {
+            type: "object",
+            nullable: true,
+            required: ["a"],
+            properties: { a: { type: "string" } },
+          },
+        ],
+      },
+      ObjectAnyOf: {
+        type: "object",
+        anyOf: [
+          { type: "string" },
+          { type: "null" },
+          { $ref: "#/components/schemas/Cat" },
+          { $ref: "#/components/schemas/Dog" },
+        ],
+      },
+      StrictArrayOneOf: {
+        type: "array",
+        oneOf: [
+          { type: "string" },
+          { type: "array", items: { type: "string" } },
+        ],
+      },
+      DefaultMergeOneOf: {
+        type: "object",
+        additionalProperties: true,
+        properties: {
+          a: { type: "string", default: "base" },
+        },
+        oneOf: [
+          {
+            type: "object",
+            properties: {
+              a: { type: "string", default: "branch" },
+            },
+          },
+        ],
+      },
+      ParentEnumOverBranch: {
+        type: "object",
+        properties: {
+          v: { enum: ["ok"] },
+        },
+        oneOf: [
+          {
+            type: "object",
+            properties: {
+              v: { type: "string" },
+            },
+          },
+        ],
+      },
+      ArrayItemDefaultOneOf: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: { x: { type: "string", default: "base" } },
+        },
+        oneOf: [
+          {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { x: { type: "string", default: "branch" } },
+            },
+          },
+        ],
+      },
+      SingleBranchPet: {
+        type: "object",
+        oneOf: [
+          {
+            type: "object",
+            required: ["id"],
+            properties: { id: { type: "string" } },
+          },
+        ],
+      },
+      SinglePartAlias: {
+        allOf: [{ $ref: "#/components/schemas/SingleBranchPet" }],
+      },
+      MergedSingleBranch: {
+        allOf: [
+          { $ref: "#/components/schemas/SingleBranchPet" },
+          { type: "object", properties: { tag: { type: "string" } } },
+        ],
+      },
+      BranchCatchallOneOf: {
+        type: "object",
+        properties: { a: { type: "number" } },
+        oneOf: [
+          {
+            type: "object",
+            properties: { b: { type: "number" } },
+            additionalProperties: { type: "number" },
+          },
+        ],
+      },
+      OptionalId: {
+        type: "object",
+        properties: { id: { type: "string" } },
+      },
+      RequiredOverAllOfMerge: {
+        type: "object",
+        required: ["id"],
+        oneOf: [
+          {
+            allOf: [
+              { type: "object", properties: { id: { type: "string" } } },
+              { $ref: "#/components/schemas/OptionalId" },
+            ],
+          },
+        ],
+      },
+      RequiredAllowsNonObject: {
+        required: ["id"],
+        oneOf: [
+          { type: "string" },
+          { type: "object", properties: { id: { type: "string" } } },
+        ],
+      },
+      RequiredOnlyBranches: {
+        type: "object",
+        oneOf: [{ required: ["a"] }, { required: ["b"] }],
+      },
+      AdditionalPropsOneOf: {
+        type: "object",
+        additionalProperties: { type: "string" },
+        oneOf: [
+          {
+            type: "object",
+            required: ["a"],
+            properties: { a: { type: "string" } },
+          },
+        ],
+      },
+      RefBranch: {
+        type: "object",
+        required: ["a"],
+        properties: {
+          a: { type: "string" },
+          id: { type: "string" },
+        },
+      },
+      RequiredOverRefOneOf: {
+        type: "object",
+        required: ["id"],
+        oneOf: [{ $ref: "#/components/schemas/RefBranch" }],
+      },
+      CombinedAllOfOneOf: {
+        allOf: [
+          { $ref: "#/components/schemas/Pet" },
+          { type: "object", properties: { tag: { type: "string" } } },
+        ],
+      },
+      NotOption: {
+        type: "object",
+        properties: {
+          kind: { type: "string" },
+          name: { type: "string" },
+        },
+        not: {
+          required: ["name"],
+          properties: { name: { const: "admin" } },
+        },
+      },
+      NotChoice: {
+        oneOf: [{ $ref: "#/components/schemas/NotOption" }],
+        discriminator: { propertyName: "kind" },
+      },
+      ObjectNot: {
+        type: "object",
+        required: ["name"],
+        properties: { name: { type: "string" } },
+        not: {
+          required: ["name"],
+          properties: { name: { const: "admin" } },
+        },
+      },
+      Holder: {
+        type: "object",
+        properties: {
+          badDefault: {
+            $ref: "#/components/schemas/Pet",
+            default: {},
+          },
+          goodDefault: {
+            $ref: "#/components/schemas/Pet",
+            default: { kind: "cat", meows: true },
+          },
+          badCombinedDefault: {
+            $ref: "#/components/schemas/CombinedAllOfOneOf",
+            default: {},
+          },
+          badSingleAliasDefault: {
+            $ref: "#/components/schemas/SinglePartAlias",
+            default: {},
+          },
+          badMergedSingleDefault: {
+            $ref: "#/components/schemas/MergedSingleBranch",
+            default: { tag: "ok" },
+          },
+          badBranchCatchallDefault: {
+            $ref: "#/components/schemas/BranchCatchallOneOf",
+            default: { a: 1, b: 2, extra: "bad" },
+          },
+          badAdditionalDefault: {
+            $ref: "#/components/schemas/AdditionalPropsOneOf",
+            default: { a: "ok", extra: 123 },
+          },
+          goodAdditionalDefault: {
+            $ref: "#/components/schemas/AdditionalPropsOneOf",
+            default: { a: "ok", extra: "yes" },
+          },
+          badNotOptionDefault: {
+            $ref: "#/components/schemas/NotOption",
+            default: { name: "alice" },
+          },
+          badRequiredRefDefault: {
+            $ref: "#/components/schemas/RequiredOverRefOneOf",
+            default: { a: "ok" },
+          },
+        },
+      },
+    })
+    expectTypecheck(file)
+    // Verify inferred types narrow out non-object / non-array branches
+    const typeCheckFile = path.join(tempDir, "named-object-oneof-types.ts")
+    fs.writeFileSync(
+      typeCheckFile,
+      [
+        `import type { StrictObjectOneOf, ObjectAnyOf, StrictArrayOneOf } from "./named-object-oneof";`,
+        `export const okObj: StrictObjectOneOf = { a: "ok" };`,
+        `// @ts-expect-error string must not satisfy StrictObjectOneOf`,
+        `export const badObjStr: StrictObjectOneOf = "bad";`,
+        `// @ts-expect-error null must not satisfy StrictObjectOneOf`,
+        `export const badObjNull: StrictObjectOneOf = null;`,
+        `// @ts-expect-error array must not satisfy StrictObjectOneOf`,
+        `export const badObjArr: StrictObjectOneOf = [];`,
+        `// @ts-expect-error string must not satisfy ObjectAnyOf`,
+        `export const badAnyStr: ObjectAnyOf = "bad";`,
+        `// @ts-expect-error null must not satisfy ObjectAnyOf`,
+        `export const badAnyNull: ObjectAnyOf = null;`,
+        `export const okArr: StrictArrayOneOf = ["a"];`,
+        `// @ts-expect-error string must not satisfy StrictArrayOneOf`,
+        `export const badArrStr: StrictArrayOneOf = "bad";`,
+      ].join("\n")
+    )
+    expectTypecheck(typeCheckFile)
+
+    const {
+      Pet,
+      DiscriminatedPet,
+      NullablePet,
+      Event,
+      StrictObjectOneOf,
+      ObjectAnyOf,
+      StrictArrayOneOf,
+      DefaultMergeOneOf,
+      ParentEnumOverBranch,
+      ArrayItemDefaultOneOf,
+      RequiredOverAllOfMerge,
+      RequiredAllowsNonObject,
+      RequiredOnlyBranches,
+      AdditionalPropsOneOf,
+      RequiredOverRefOneOf,
+      ObjectNot,
+      Holder,
+    } = await load(file)
+
+    const cat = { kind: "cat", meows: true }
+    const dog = { kind: "dog", barks: false }
+    expect(parses(Pet, cat)).toBe(true)
+    expect(parses(Pet, dog)).toBe(true)
+    expect(parses(Pet, {})).toBe(false)
+    expect(parses(Pet, null)).toBe(false)
+
+    expect(parses(DiscriminatedPet, cat)).toBe(true)
+    expect(parses(DiscriminatedPet, dog)).toBe(true)
+    expect(parses(DiscriminatedPet, {})).toBe(false)
+    expect(parses(DiscriminatedPet, { kind: "cat", barks: true })).toBe(false)
+
+    expect(parses(NullablePet, cat)).toBe(true)
+    expect(parses(NullablePet, null)).toBe(true)
+    expect(parses(NullablePet, {})).toBe(false)
+
+    expect(Event?.safeParse({ id: "1", a: "ok" })).toEqual({
+      success: true,
+      data: { id: "1", a: "ok" },
+    })
+    expect(Event?.safeParse({ id: "2", b: 3 })).toEqual({
+      success: true,
+      data: { id: "2", b: 3 },
+    })
+    expect(parses(Event, { a: "ok" })).toBe(false)
+    expect(parses(Event, { id: "1" })).toBe(false)
+
+    expect(parses(StrictObjectOneOf, { a: "ok" })).toBe(true)
+    expect(parses(StrictObjectOneOf, "hello")).toBe(false)
+    expect(parses(StrictObjectOneOf, null)).toBe(false)
+    expect(parses(StrictObjectOneOf, [])).toBe(false)
+
+    expect(parses(ObjectAnyOf, cat)).toBe(true)
+    expect(parses(ObjectAnyOf, "bad")).toBe(false)
+    expect(parses(ObjectAnyOf, null)).toBe(false)
+    expect(parses(ObjectAnyOf, {})).toBe(false)
+
+    expect(parses(StrictArrayOneOf, ["a"])).toBe(true)
+    expect(parses(StrictArrayOneOf, "bad")).toBe(false)
+
+    // Sibling + branch defaults never throw Unmergable intersection (even with additionalProperties: true or arrays)
+    expect(DefaultMergeOneOf?.safeParse({})).toEqual({
+      success: true,
+      data: { a: "branch" },
+    })
+    expect(ArrayItemDefaultOneOf?.safeParse([{}])).toEqual({
+      success: true,
+      data: [{ x: "branch" }],
+    })
+
+    // Parent constraints are not overwritten by looser branch properties
+    expect(parses(ParentEnumOverBranch, { v: "ok" })).toBe(true)
+    expect(parses(ParentEnumOverBranch, { v: "bad" })).toBe(false)
+
+    // Later allOf merge loosening a required key still gets guarded
+    expect(parses(RequiredOverAllOfMerge, {})).toBe(false)
+    expect(parses(RequiredOverAllOfMerge, { id: "1" })).toBe(true)
+
+    // Required keyword applies only to object instances, not string branches
+    expect(parses(RequiredAllowsNonObject, "abc")).toBe(true)
+    expect(parses(RequiredAllowsNonObject, {})).toBe(false)
+    expect(parses(RequiredAllowsNonObject, { id: "1" })).toBe(true)
+
+    // Required-only oneOf branches enforce required keys
+    expect(parses(RequiredOnlyBranches, {})).toBe(false)
+    expect(parses(RequiredOnlyBranches, { a: 1 })).toBe(true)
+    expect(parses(RequiredOnlyBranches, { b: 2 })).toBe(true)
+
+    expect(parses(AdditionalPropsOneOf, { a: "ok", extra: "yes" })).toBe(true)
+    expect(parses(AdditionalPropsOneOf, { a: "ok", extra: 123 })).toBe(false)
+
+    // Parent required applies across $ref oneOf branches
+    expect(parses(RequiredOverRefOneOf, { a: "ok" })).toBe(false)
+    expect(parses(RequiredOverRefOneOf, { a: "ok", id: "1" })).toBe(true)
+
+    expect(parses(ObjectNot, { name: "alice" })).toBe(true)
+    expect(parses(ObjectNot, { name: "admin" })).toBe(false)
+
+    // Invalid defaults are skipped; valid defaults are applied.
+    expect(Holder?.safeParse({})).toEqual({
+      success: true,
+      data: {
+        goodDefault: cat,
+        goodAdditionalDefault: { a: "ok", extra: "yes" },
+      },
+    })
+  })
+
+  test("generated guards are unaffected by components named Object, Extract, Record or Array", async () => {
+    const file = generateInline("shadowed-globals-oneof", {
+      Object: { type: "string" },
+      Extract: { type: "string" },
+      Record: { type: "string" },
+      Array: { type: "string" },
+      GuardedObj: {
+        type: "object",
+        oneOf: [
+          { type: "string" },
+          {
+            type: "object",
+            required: ["x"],
+            properties: { x: { type: "string" } },
+          },
+        ],
+      },
+      GuardedArr: {
+        type: "array",
+        oneOf: [
+          { type: "string" },
+          { type: "array", items: { type: "string" } },
+        ],
+      },
+      GuardedReq: {
+        type: "object",
+        required: ["id"],
+        oneOf: [
+          {
+            type: "object",
+            properties: { a: { type: "string" } },
+          },
+        ],
+      },
+    })
+    expectTypecheck(file)
+    const { GuardedObj, GuardedArr, GuardedReq } = await load(file)
+    expect(parses(GuardedObj, { x: "ok" })).toBe(true)
+    expect(parses(GuardedObj, "bad")).toBe(false)
+    expect(parses(GuardedObj, [])).toBe(false)
+    expect(parses(GuardedArr, ["ok"])).toBe(true)
+    expect(parses(GuardedArr, "bad")).toBe(false)
+    expect(parses(GuardedReq, {})).toBe(false)
+    expect(parses(GuardedReq, { id: "1", a: "ok" })).toBe(true)
+  })
+
+  test("handles referenced defaults, open enums, unrelated parent defaults, branch constraint violations, alias merges and not defaults", async () => {
+    const file = path.join(tempDir, "named-object-oneof-r3.ts")
+    const spec = {
+      openapi: "3.0.3",
+      info: { title: "Object oneOf edge cases", version: "1.0.0" },
+      paths: {},
+      components: {
+        schemas: {
+          NestedBase: {
+            type: "object",
+            properties: { x: { type: "string", default: "base" } },
+          },
+          NestedBranch: {
+            type: "object",
+            properties: { x: { type: "string", default: "branch" } },
+          },
+          RefNestedDefaults: {
+            type: "object",
+            properties: { nested: { $ref: "#/components/schemas/NestedBase" } },
+            oneOf: [
+              {
+                type: "object",
+                properties: {
+                  nested: { $ref: "#/components/schemas/NestedBranch" },
+                },
+              },
+            ],
+          },
+          NestedDisjointRequired: {
+            type: "object",
+            required: ["details"],
+            properties: {
+              details: {
+                type: "object",
+                required: ["enabled"],
+                properties: {
+                  enabled: { type: "boolean" },
+                  note: { type: "string" },
+                },
+              },
+            },
+            oneOf: [
+              {
+                type: "object",
+                required: ["details"],
+                properties: {
+                  details: {
+                    type: "object",
+                    required: ["kind"],
+                    properties: { kind: { type: "string" } },
+                  },
+                },
+              },
+            ],
+          },
+          NestedArrayMerge: {
+            type: "array",
+            items: {
+              type: "object",
+              required: ["a"],
+              properties: { a: { type: "string" } },
+            },
+            oneOf: [
+              {
+                type: "array",
+                items: {
+                  type: "object",
+                  required: ["b"],
+                  properties: { b: { type: "number" } },
+                },
+              },
+            ],
+          },
+          NameEnum: {
+            type: "string",
+            enum: ["known"],
+          },
+          OpenEnumBranch: {
+            type: "object",
+            properties: { name: { type: "string" } },
+            oneOf: [
+              {
+                type: "object",
+                properties: {
+                  name: { $ref: "#/components/schemas/NameEnum" },
+                },
+              },
+            ],
+          },
+          OpenEnumParent: {
+            type: "object",
+            properties: { name: { $ref: "#/components/schemas/NameEnum" } },
+            oneOf: [
+              {
+                type: "object",
+                properties: { name: { type: "string" } },
+              },
+            ],
+          },
+          UnrelatedDefaults: {
+            type: "object",
+            properties: { base: { type: "string", default: "base" } },
+            oneOf: [
+              {
+                type: "object",
+                properties: { other: { type: "string", default: "branch" } },
+              },
+            ],
+          },
+          BranchDefaultViolatesParent: {
+            type: "object",
+            properties: { x: { enum: ["ok"] } },
+            oneOf: [
+              {
+                type: "object",
+                properties: { x: { type: "string", default: "bad" } },
+              },
+            ],
+          },
+          DefaultedBase: {
+            type: "object",
+            properties: { x: { type: "string", default: "yes" } },
+          },
+          DefaultedAlias: {
+            type: "object",
+            oneOf: [{ $ref: "#/components/schemas/DefaultedBase" }],
+          },
+          MergedDefaultedAlias: {
+            allOf: [
+              { $ref: "#/components/schemas/DefaultedAlias" },
+              { type: "object", properties: { tag: { type: "string" } } },
+            ],
+          },
+          OptionalId: {
+            type: "object",
+            properties: { id: { type: "string" } },
+          },
+          RefAllOfLoose: {
+            allOf: [
+              {
+                type: "object",
+                required: ["id"],
+                properties: { id: { type: "string" } },
+              },
+              { $ref: "#/components/schemas/OptionalId" },
+            ],
+          },
+          RequiredOverRefAllOfLoose: {
+            type: "object",
+            required: ["id"],
+            oneOf: [{ $ref: "#/components/schemas/RefAllOfLoose" }],
+          },
+          NotAdmin: {
+            type: "object",
+            required: ["name"],
+            properties: { name: { type: "string" } },
+            not: {
+              required: ["name"],
+              properties: { name: { const: "admin" } },
+            },
+          },
+          DefaultHolder: {
+            type: "object",
+            properties: {
+              mergedAlias: {
+                $ref: "#/components/schemas/MergedDefaultedAlias",
+                default: {},
+              },
+              badNotDefault: {
+                $ref: "#/components/schemas/NotAdmin",
+                default: { name: "admin" },
+              },
+              goodNotDefault: {
+                $ref: "#/components/schemas/NotAdmin",
+                default: { name: "alice" },
+              },
+            },
+          },
+        },
+      },
+    } as unknown as OpenAPISpec
+    fs.writeFileSync(file, generate(spec, { openEnums: true }))
+    expectTypecheck(file)
+    const {
+      RefNestedDefaults,
+      NestedDisjointRequired,
+      NestedArrayMerge,
+      OpenEnumBranch,
+      OpenEnumParent,
+      UnrelatedDefaults,
+      BranchDefaultViolatesParent,
+      RequiredOverRefAllOfLoose,
+      DefaultHolder,
+    } = await load(file)
+
+    expect(RefNestedDefaults?.safeParse({ nested: {} })).toEqual({
+      success: true,
+      data: { nested: { x: "branch" } },
+    })
+    expect(
+      NestedDisjointRequired?.safeParse({
+        details: { enabled: false, note: "hi", kind: "x" },
+      })
+    ).toEqual({
+      success: true,
+      data: { details: { enabled: false, note: "hi", kind: "x" } },
+    })
+    expect(parses(NestedDisjointRequired, { details: { kind: "x" } })).toBe(
+      false
+    )
+    expect(NestedArrayMerge?.safeParse([{ a: "a", b: 2 }])).toEqual({
+      success: true,
+      data: [{ a: "a", b: 2 }],
+    })
+    expect(parses(NestedArrayMerge, [{ a: "a" }])).toBe(false)
+    expect(parses(OpenEnumBranch, { name: "future" })).toBe(true)
+    expect(parses(OpenEnumParent, { name: "future" })).toBe(true)
+    expect(UnrelatedDefaults?.safeParse({})).toEqual({
+      success: true,
+      data: { base: "base", other: "branch" },
+    })
+    expect(parses(BranchDefaultViolatesParent, {})).toBe(false)
+    expect(parses(BranchDefaultViolatesParent, { x: "ok" })).toBe(true)
+    expect(parses(RequiredOverRefAllOfLoose, {})).toBe(false)
+    expect(parses(RequiredOverRefAllOfLoose, { id: "1" })).toBe(true)
+    expect(DefaultHolder?.safeParse({})).toEqual({
+      success: true,
+      data: { goodNotDefault: { name: "alice" } },
+    })
+  })
+})
+
 describe("recursive nullable allOf", () => {
   test("loads and validates", async () => {
     const file = path.join(tempDir, "recursive.ts")

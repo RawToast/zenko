@@ -241,6 +241,44 @@ function buildNamedZodType(
     )
   }
 
+  if (schema.not && !schema.$ref) {
+    return buildZodType(
+      schema,
+      options,
+      nameMap,
+      schemaRegistry,
+      name,
+      name,
+      discriminatorRequired
+    )
+  }
+
+  if (Array.isArray(schema.oneOf) && !schema.$ref) {
+    return buildOneOf(
+      schema,
+      options,
+      nameMap,
+      schemaRegistry,
+      name,
+      discriminatorRequired
+    )
+  }
+
+  if (
+    Array.isArray(schema.anyOf) &&
+    !schema.$ref &&
+    !hasSiblingObjectConstraints(schema)
+  ) {
+    return buildNamedAnyOf(
+      schema,
+      options,
+      nameMap,
+      schemaRegistry,
+      name,
+      discriminatorRequired
+    )
+  }
+
   if (schema.type === "object" || schema.properties) {
     return buildZodObjectExpr(
       schema,
@@ -484,6 +522,532 @@ function unionExprs(exprs: ZodBuild[]): ZodBuild {
     `z.union([${exprs.map((part) => part.code).join(", ")}])`,
     unionAcceptsNull(exprs)
   )
+}
+
+function hasSiblingObjectConstraints(schema: any): boolean {
+  return (
+    (isJsonObject(schema.properties) &&
+      Object.keys(schema.properties).length > 0) ||
+    schema.additionalProperties !== undefined
+  )
+}
+
+function hasSiblingArrayConstraints(schema: any): boolean {
+  return (
+    schema.items !== undefined ||
+    schema.minItems !== undefined ||
+    schema.maxItems !== undefined ||
+    schema.uniqueItems === true
+  )
+}
+
+function buildArrayExpr(
+  schema: any,
+  options: SchemaOptions,
+  nameMap?: Map<string, string>,
+  schemaRegistry?: Record<string, unknown>,
+  currentSchemaName?: string
+): ZodBuild {
+  const itemSchema = schema.items ?? { type: "unknown" }
+  const itemExpr = getZodExprFromSchema(
+    itemSchema,
+    options,
+    nameMap,
+    schemaRegistry,
+    currentSchemaName
+  )
+  const enforceBounds =
+    options.strictNumeric ||
+    schema.minItems !== undefined ||
+    schema.maxItems !== undefined ||
+    schema.uniqueItems === true
+  const code = applyStrictArrayBounds(
+    schema,
+    `z.array(${itemExpr.code})`,
+    itemSchema,
+    enforceBounds
+  )
+  return zodBuild(code, false)
+}
+
+function branchIsObjectSchema(
+  schema: any,
+  schemaRegistry?: Record<string, unknown>,
+  visited = new Set<string>()
+): boolean {
+  if (!isJsonObject(schema)) return false
+  if (typeof schema.$ref === "string") {
+    const refName = extractRefName(schema.$ref)
+    if (visited.has(refName)) return true
+    const target = schemaRegistry?.[refName]
+    if (!target) return false
+    const nextVisited = new Set(visited)
+    nextVisited.add(refName)
+    return branchIsObjectSchema(target, schemaRegistry, nextVisited)
+  }
+  if (schema.const !== undefined) return isJsonObject(schema.const)
+  if (Array.isArray(schema.enum)) return false
+  if (Array.isArray(schema.allOf)) {
+    return buildAllOfSchemas(schema).some((part) =>
+      branchIsObjectSchema(part, schemaRegistry, visited)
+    )
+  }
+  if (Array.isArray(schema.oneOf)) {
+    return (
+      schema.oneOf.length > 0 &&
+      schema.oneOf.every((part: any) =>
+        branchIsObjectSchema(part, schemaRegistry, visited)
+      )
+    )
+  }
+  if (Array.isArray(schema.anyOf)) {
+    return (
+      schema.anyOf.length > 0 &&
+      schema.anyOf.every((part: any) =>
+        branchIsObjectSchema(part, schemaRegistry, visited)
+      )
+    )
+  }
+  return schema.type === "object" || isJsonObject(schema.properties)
+}
+
+function branchIsArraySchema(
+  schema: any,
+  schemaRegistry?: Record<string, unknown>,
+  visited = new Set<string>()
+): boolean {
+  if (!isJsonObject(schema)) return false
+  if (typeof schema.$ref === "string") {
+    const refName = extractRefName(schema.$ref)
+    if (visited.has(refName)) return true
+    const target = schemaRegistry?.[refName]
+    if (!target) return false
+    const nextVisited = new Set(visited)
+    nextVisited.add(refName)
+    return branchIsArraySchema(target, schemaRegistry, nextVisited)
+  }
+  if (schema.const !== undefined) return Array.isArray(schema.const)
+  if (Array.isArray(schema.enum)) return false
+  if (Array.isArray(schema.allOf)) {
+    return buildAllOfSchemas(schema).some((part) =>
+      branchIsArraySchema(part, schemaRegistry, visited)
+    )
+  }
+  if (Array.isArray(schema.oneOf)) {
+    return (
+      schema.oneOf.length > 0 &&
+      schema.oneOf.every((part: any) =>
+        branchIsArraySchema(part, schemaRegistry, visited)
+      )
+    )
+  }
+  if (Array.isArray(schema.anyOf)) {
+    return (
+      schema.anyOf.length > 0 &&
+      schema.anyOf.every((part: any) =>
+        branchIsArraySchema(part, schemaRegistry, visited)
+      )
+    )
+  }
+  return schema.type === "array"
+}
+
+function isGuaranteedNonNullObject(
+  unionBuild: ZodBuild,
+  branches: any[],
+  schemaRegistry?: Record<string, unknown>
+): boolean {
+  if (unionBuild.acceptsNull !== false) return false
+  if (unionBuild.mergeableObject) return true
+  if (unionBuild.code.startsWith("z.discriminatedUnion(")) return true
+  return (
+    branches.length > 0 &&
+    branches.every((part) => branchIsObjectSchema(part, schemaRegistry))
+  )
+}
+
+function isGuaranteedNonNullArray(
+  unionBuild: ZodBuild,
+  branches: any[],
+  schemaRegistry?: Record<string, unknown>
+): boolean {
+  if (unionBuild.acceptsNull !== false) return false
+  return (
+    branches.length > 0 &&
+    branches.every((part) => branchIsArraySchema(part, schemaRegistry))
+  )
+}
+
+function wrapObjectTypeGuard(build: ZodBuild): ZodBuild {
+  return zodBuild(
+    `((schema) => schema.pipe(z.custom<unknown extends z.output<typeof schema> ? { [k: string]: unknown } : (z.output<typeof schema> extends infer U ? (U extends { readonly [k: string]: unknown } ? (U extends readonly unknown[] ? never : U) : never) : never)>((value) => typeof value === "object" && value !== null && ({}).toString.call(value) !== "[object Array]", { message: "Expected object" })))(${build.code})`,
+    false
+  )
+}
+
+function wrapArrayTypeGuard(build: ZodBuild): ZodBuild {
+  return zodBuild(
+    `((schema) => schema.pipe(z.custom<unknown extends z.output<typeof schema> ? unknown[] : (z.output<typeof schema> extends infer U ? (U extends readonly unknown[] ? U : never) : never)>((value) => ({}).toString.call(value) === "[object Array]", { message: "Expected array" })))(${build.code})`,
+    false
+  )
+}
+
+function wrapSafeIntersection(left: ZodBuild, right: ZodBuild): ZodBuild {
+  return zodBuild(
+    `((left, right) => z.custom<z.input<typeof left> & z.input<typeof right>>().transform((value, ctx): z.output<typeof left> & z.output<typeof right> => { const l = left.safeParse(value); if (!l.success) { for (const issue of l.error.issues) ctx.addIssue({ ...issue }); return z.NEVER; } const r = right.safeParse(value); if (!r.success) { for (const issue of r.error.issues) ctx.addIssue({ ...issue }); return z.NEVER; } const isObj = (v: unknown): v is { [k: string]: unknown } => typeof v === "object" && v !== null && ({}).toString.call(v) !== "[object Array]"; const isArr = (v: unknown): v is unknown[] => ({}).toString.call(v) === "[object Array]"; const merge = (a: unknown, b: unknown): unknown => { if (isArr(a) && isArr(b) && a.length === b.length) return a.map((item, i) => merge(item, b[i])); if (isObj(a) && isObj(b)) { const out: { [k: string]: unknown } = { ...a }; for (const k in b) { if (({}).hasOwnProperty.call(b, k)) out[k] = ({}).hasOwnProperty.call(a, k) ? merge(a[k], b[k]) : b[k]; } return out; } return b; }; const merged = merge(l.data, r.data); const recheckL = left.safeParse(merged); if (!recheckL.success) { for (const issue of recheckL.error.issues) ctx.addIssue({ ...issue }); return z.NEVER; } const recheckR = right.safeParse(merged); if (!recheckR.success) { for (const issue of recheckR.error.issues) ctx.addIssue({ ...issue }); return z.NEVER; } return merged as z.output<typeof left> & z.output<typeof right>; }))(${left.code}, ${right.code})`,
+    intersectionAcceptsNull([left.acceptsNull, right.acceptsNull])
+  )
+}
+
+function branchDeclaresProperty(
+  schema: any,
+  key: string,
+  schemaRegistry?: Record<string, unknown>,
+  visited = new Set<string>()
+): boolean {
+  if (!isJsonObject(schema)) return false
+  if (typeof schema.$ref === "string") {
+    const refName = extractRefName(schema.$ref)
+    if (visited.has(refName)) return false
+    const target = schemaRegistry?.[refName]
+    if (!target) return false
+    const nextVisited = new Set(visited)
+    nextVisited.add(refName)
+    return branchDeclaresProperty(target, key, schemaRegistry, nextVisited)
+  }
+  if (
+    isJsonObject(schema.properties) &&
+    Object.hasOwn(schema.properties, key)
+  ) {
+    return true
+  }
+  if (Array.isArray(schema.allOf)) {
+    return buildAllOfSchemas(schema).some((part) =>
+      branchDeclaresProperty(part, key, schemaRegistry, visited)
+    )
+  }
+  return false
+}
+
+function branchEnforcesRequiredKey(
+  branch: any,
+  key: string,
+  schemaRegistry?: Record<string, unknown>,
+  siblingProperties?: Record<string, unknown>,
+  visited = new Set<string>(),
+  inherited = true
+): boolean {
+  if (!isJsonObject(branch)) return false
+  if (typeof branch.$ref === "string") {
+    const refName = extractRefName(branch.$ref)
+    if (visited.has(refName)) return true
+    const target = schemaRegistry?.[refName]
+    if (!target) return false
+    const nextVisited = new Set(visited)
+    nextVisited.add(refName)
+    if (
+      branchEnforcesRequiredKey(
+        target,
+        key,
+        schemaRegistry,
+        undefined,
+        nextVisited,
+        false
+      )
+    ) {
+      return true
+    }
+    if (branchDeclaresProperty(target, key, schemaRegistry, nextVisited)) {
+      return false
+    }
+    return Boolean(siblingProperties && Object.hasOwn(siblingProperties, key))
+  }
+  if (Array.isArray(branch.allOf)) {
+    // Walk parts in order: a later merged part declaring the property as
+    // optional overrides an earlier part's requirement.
+    const parts = buildAllOfSchemas(branch)
+    const allOfHasKey =
+      inherited || getRequiredFromSchema(branch, schemaRegistry).includes(key)
+    let enforced = false
+    for (const part of parts) {
+      if (
+        typeof part?.$ref === "string" &&
+        branchDeclaresProperty(part, key, schemaRegistry, visited) &&
+        !branchEnforcesRequiredKey(
+          part,
+          key,
+          schemaRegistry,
+          undefined,
+          visited,
+          false
+        )
+      ) {
+        enforced = false
+      } else if (
+        branchEnforcesRequiredKey(
+          part,
+          key,
+          schemaRegistry,
+          siblingProperties,
+          visited,
+          allOfHasKey
+        )
+      ) {
+        enforced = true
+      }
+    }
+    return enforced
+  }
+  if (Array.isArray(branch.oneOf)) {
+    const branchInherited =
+      inherited ||
+      (Array.isArray(branch.required) && branch.required.includes(key))
+    return (
+      branch.oneOf.length > 0 &&
+      branch.oneOf.every((part: any) =>
+        branchEnforcesRequiredKey(
+          part,
+          key,
+          schemaRegistry,
+          siblingProperties,
+          visited,
+          branchInherited
+        )
+      )
+    )
+  }
+  if (Array.isArray(branch.anyOf)) {
+    const branchInherited =
+      inherited ||
+      (Array.isArray(branch.required) && branch.required.includes(key))
+    return (
+      branch.anyOf.length > 0 &&
+      branch.anyOf.every((part: any) =>
+        branchEnforcesRequiredKey(
+          part,
+          key,
+          schemaRegistry,
+          siblingProperties,
+          visited,
+          branchInherited
+        )
+      )
+    )
+  }
+  const declaresKey =
+    isJsonObject(branch.properties) && Object.hasOwn(branch.properties, key)
+  if (declaresKey) {
+    return (
+      inherited ||
+      (Array.isArray(branch.required) && branch.required.includes(key))
+    )
+  }
+  return (
+    inherited &&
+    Boolean(siblingProperties && Object.hasOwn(siblingProperties, key))
+  )
+}
+
+function getMissingRequiredKeys(
+  requiredKeys: Set<string> | undefined,
+  branches: any[],
+  schemaRegistry?: Record<string, unknown>,
+  siblingProperties?: Record<string, unknown>
+): string[] {
+  if (!requiredKeys || requiredKeys.size === 0) return []
+  const missing: string[] = []
+  for (const key of requiredKeys) {
+    if (
+      branches.length === 0 ||
+      branches.some(
+        (branch) =>
+          !branchEnforcesRequiredKey(
+            branch,
+            key,
+            schemaRegistry,
+            siblingProperties
+          )
+      )
+    ) {
+      missing.push(key)
+    }
+  }
+  return missing
+}
+
+function wrapRequiredKeysGuard(build: ZodBuild, keys: string[]): ZodBuild {
+  if (keys.length === 0) return build
+  const checks = keys
+    .map(
+      (key) =>
+        `(({}).hasOwnProperty.call(value, ${JSON.stringify(key)}) && (value as { [k: string]: unknown })[${JSON.stringify(key)}] !== undefined)`
+    )
+    .join(" && ")
+  return zodBuild(
+    `((base) => z.custom<z.input<typeof base>>().refine((value) => !(typeof value === "object" && value !== null && ({}).toString.call(value) !== "[object Array]") || (${checks}), { message: "Missing required properties" }).pipe(base))(${build.code})`,
+    build.acceptsNull
+  )
+}
+
+function buildOneOf(
+  schema: any,
+  options: SchemaOptions,
+  nameMap?: Map<string, string>,
+  schemaRegistry?: Record<string, unknown>,
+  currentSchemaName?: string,
+  inheritedRequired?: Set<string>
+): ZodBuild {
+  const combinedRequired =
+    Array.isArray(schema.required) && schema.required.length > 0
+      ? new Set([...(inheritedRequired ?? []), ...schema.required])
+      : inheritedRequired
+
+  const hasSiblingObject = hasSiblingObjectConstraints(schema)
+  const discriminator = schema.discriminator?.propertyName
+  const mapping = discriminator
+    ? buildDiscriminatorMapping(schema.discriminator)
+    : new Map<string, DiscriminatorMappingEntry>()
+  const { schemas: mappedBranches, hasUnmapped } = discriminator
+    ? applyDiscriminatorMapping(
+        schema.oneOf,
+        discriminator,
+        mapping,
+        schemaRegistry
+      )
+    : { schemas: schema.oneOf, hasUnmapped: false }
+
+  let resultBuild: ZodBuild
+  if (discriminator) {
+    const unionParts = mappedBranches.map((part: any) =>
+      getZodExprFromSchema(
+        part,
+        options,
+        nameMap,
+        schemaRegistry,
+        currentSchemaName,
+        undefined,
+        combinedRequired
+      )
+    )
+    if (unionParts.length === 0) {
+      resultBuild = ZOD_UNKNOWN
+    } else if (unionParts.length === 1) {
+      resultBuild = unionParts[0] ?? ZOD_UNKNOWN
+    } else if (
+      hasUnmapped ||
+      !unionParts.every((part: ZodBuild) => part.mergeableObject)
+    ) {
+      resultBuild = unionExprs(unionParts)
+    } else {
+      resultBuild = zodBuild(
+        `z.discriminatedUnion(${JSON.stringify(discriminator)}, [${unionParts.map((part: ZodBuild) => part.code).join(", ")}])`,
+        false
+      )
+    }
+  } else {
+    resultBuild = buildZodUnion(
+      mappedBranches,
+      options,
+      nameMap,
+      schemaRegistry,
+      currentSchemaName,
+      combinedRequired
+    )
+  }
+
+  if (hasSiblingObject) {
+    const objectBuild = buildZodObjectExpr(
+      schema,
+      options,
+      nameMap,
+      schemaRegistry,
+      currentSchemaName,
+      inheritedRequired
+    )
+    resultBuild = wrapSafeIntersection(objectBuild, resultBuild)
+  } else if (
+    schema.type === "object" &&
+    !isGuaranteedNonNullObject(resultBuild, mappedBranches, schemaRegistry)
+  ) {
+    resultBuild = wrapObjectTypeGuard(resultBuild)
+  } else if (schema.type === "array") {
+    if (hasSiblingArrayConstraints(schema)) {
+      const arrayBuild = buildArrayExpr(
+        schema,
+        options,
+        nameMap,
+        schemaRegistry,
+        currentSchemaName
+      )
+      resultBuild = wrapSafeIntersection(arrayBuild, resultBuild)
+    } else if (
+      !isGuaranteedNonNullArray(resultBuild, mappedBranches, schemaRegistry)
+    ) {
+      resultBuild = wrapArrayTypeGuard(resultBuild)
+    }
+  }
+
+  const missingRequired = getMissingRequiredKeys(
+    combinedRequired,
+    mappedBranches,
+    schemaRegistry,
+    hasSiblingObject && isJsonObject(schema.properties)
+      ? schema.properties
+      : undefined
+  )
+  return wrapRequiredKeysGuard(resultBuild, missingRequired)
+}
+
+function buildNamedAnyOf(
+  schema: any,
+  options: SchemaOptions,
+  nameMap?: Map<string, string>,
+  schemaRegistry?: Record<string, unknown>,
+  currentSchemaName?: string,
+  inheritedRequired?: Set<string>
+): ZodBuild {
+  const combinedRequired =
+    Array.isArray(schema.required) && schema.required.length > 0
+      ? new Set([...(inheritedRequired ?? []), ...schema.required])
+      : inheritedRequired
+
+  let resultBuild = buildZodUnion(
+    schema.anyOf,
+    options,
+    nameMap,
+    schemaRegistry,
+    currentSchemaName,
+    combinedRequired
+  )
+
+  if (
+    schema.type === "object" &&
+    !isGuaranteedNonNullObject(resultBuild, schema.anyOf, schemaRegistry)
+  ) {
+    resultBuild = wrapObjectTypeGuard(resultBuild)
+  } else if (schema.type === "array") {
+    if (hasSiblingArrayConstraints(schema)) {
+      const arrayBuild = buildArrayExpr(
+        schema,
+        options,
+        nameMap,
+        schemaRegistry,
+        currentSchemaName
+      )
+      resultBuild = wrapSafeIntersection(arrayBuild, resultBuild)
+    } else if (
+      !isGuaranteedNonNullArray(resultBuild, schema.anyOf, schemaRegistry)
+    ) {
+      resultBuild = wrapArrayTypeGuard(resultBuild)
+    }
+  }
+
+  const missingRequired = getMissingRequiredKeys(
+    combinedRequired,
+    schema.anyOf,
+    schemaRegistry
+  )
+  return wrapRequiredKeysGuard(resultBuild, missingRequired)
 }
 
 function buildZodUnion(
@@ -814,46 +1378,6 @@ function applyDiscriminatorMapping(
   return { schemas: mappedSchemas, hasUnmapped }
 }
 
-function buildZodDiscriminatedUnion(
-  schemas: any[],
-  discriminator: string,
-  options: SchemaOptions,
-  nameMap?: Map<string, string>,
-  schemaRegistry?: Record<string, unknown>,
-  currentSchemaName?: string,
-  mapping?: Map<string, DiscriminatorMappingEntry>,
-  inheritedRequired?: Set<string>
-): ZodBuild {
-  const { schemas: mappedSchemas, hasUnmapped } = applyDiscriminatorMapping(
-    schemas,
-    discriminator,
-    mapping ?? new Map(),
-    schemaRegistry
-  )
-  const unionParts = mappedSchemas.map((part) =>
-    getZodExprFromSchema(
-      part,
-      options,
-      nameMap,
-      schemaRegistry,
-      currentSchemaName,
-      undefined,
-      inheritedRequired
-    )
-  )
-
-  if (unionParts.length === 0) return ZOD_UNKNOWN
-  if (unionParts.length === 1) return unionParts[0] ?? ZOD_UNKNOWN
-  // z.discriminatedUnion only accepts object options, not intersections.
-  if (hasUnmapped || !unionParts.every((part) => part.mergeableObject)) {
-    return unionExprs(unionParts)
-  }
-  return zodBuild(
-    `z.discriminatedUnion(${JSON.stringify(discriminator)}, [${unionParts.map((part) => part.code).join(", ")}])`,
-    false
-  )
-}
-
 function getZodExprFromSchema(
   schema: any,
   options: SchemaOptions,
@@ -1002,21 +1526,8 @@ function buildZodType(
   }
 
   if (schema.oneOf && Array.isArray(schema.oneOf)) {
-    if (schema.discriminator?.propertyName) {
-      const mapping = buildDiscriminatorMapping(schema.discriminator)
-      return buildZodDiscriminatedUnion(
-        schema.oneOf,
-        schema.discriminator.propertyName,
-        options,
-        nameMap,
-        schemaRegistry,
-        currentSchemaName,
-        mapping,
-        inheritedRequired
-      )
-    }
-    return buildZodUnion(
-      schema.oneOf,
+    return buildOneOf(
+      schema,
       options,
       nameMap,
       schemaRegistry,
@@ -1112,6 +1623,9 @@ function buildZodType(
     case "integer":
       return zodBuild(buildInteger(schema, options), false)
     default:
+      if (Array.isArray(schema.required) && schema.required.length > 0) {
+        return wrapRequiredKeysGuard(ZOD_UNKNOWN, schema.required)
+      }
       return ZOD_UNKNOWN
   }
 }
@@ -1422,24 +1936,16 @@ function rejectsValue(
   if (schema.const !== undefined) return !sameJsonValue(schema.const, value)
   if (Array.isArray(schema.enum)) return !enumIncludes(schema.enum, value)
   if (schema.not) {
+    if (definitelyMatchesNot(schema.not, value, context)) return true
     const baseSchema = { ...schema }
     delete baseSchema.not
     delete baseSchema.nullable
-    return hasMeaningfulSchemaKeys(baseSchema) && rejects(baseSchema)
+    return hasMeaningfulSchemaKeys(baseSchema) && rejectsOption(baseSchema)
   }
   if (Array.isArray(schema.allOf))
     return allOfRejectsValue(schema, value, context, extraRequired)
   if (Array.isArray(schema.oneOf)) {
-    const discriminator = schema.discriminator?.propertyName
-    const options = discriminator
-      ? applyDiscriminatorMapping(
-          schema.oneOf,
-          discriminator,
-          buildDiscriminatorMapping(schema.discriminator),
-          context.schemaRegistry
-        ).schemas
-      : schema.oneOf
-    return options.every(rejectsOption)
+    return oneOfRejectsValue(schema, value, context, extraRequired)
   }
   if (Array.isArray(schema.anyOf)) return schema.anyOf.every(rejectsOption)
   if (schema.type === "object" || schema.properties) {
@@ -1447,7 +1953,8 @@ function rejectsValue(
       schema.properties ?? {},
       new Set([...(schema.required ?? []), ...extraRequired]),
       value,
-      context
+      context,
+      schema.additionalProperties
     )
   }
   if (Array.isArray(schema.type)) {
@@ -1473,8 +1980,85 @@ function rejectsValue(
     case "array":
       return arrayRejectsValue(schema, value, context)
     default:
+      if (
+        Array.isArray(schema.required) &&
+        schema.required.length > 0 &&
+        isJsonObject(value)
+      ) {
+        return schema.required.some(
+          (key: string) =>
+            !Object.hasOwn(value, key) || value[key] === undefined
+        )
+      }
       return false
   }
+}
+
+function oneOfRejectsValue(
+  schema: any,
+  value: unknown,
+  context: DefaultContext,
+  extraRequired: Iterable<string> = []
+): boolean {
+  if (schema.type === "object" && !isJsonObject(value)) return true
+  if (schema.type === "array") {
+    if (!Array.isArray(value)) return true
+    if (
+      hasSiblingArrayConstraints(schema) &&
+      arrayRejectsValue(schema, value, context)
+    ) {
+      return true
+    }
+  }
+  const combinedRequired = new Set([
+    ...(schema.required ?? []),
+    ...extraRequired,
+  ])
+  const hasSiblingObject = hasSiblingObjectConstraints(schema)
+  const discriminator = schema.discriminator?.propertyName
+  const mappedBranches = discriminator
+    ? applyDiscriminatorMapping(
+        schema.oneOf,
+        discriminator,
+        buildDiscriminatorMapping(schema.discriminator),
+        context.schemaRegistry
+      ).schemas
+    : schema.oneOf
+  const missingRequired = getMissingRequiredKeys(
+    combinedRequired,
+    mappedBranches,
+    context.schemaRegistry,
+    hasSiblingObject && isJsonObject(schema.properties)
+      ? schema.properties
+      : undefined
+  )
+  if (
+    missingRequired.length > 0 &&
+    isJsonObject(value) &&
+    missingRequired.some(
+      (key) => !Object.hasOwn(value, key) || value[key] === undefined
+    )
+  ) {
+    return true
+  }
+  if (
+    hasSiblingObject &&
+    objectRejectsValue(
+      schema.properties ?? {},
+      combinedRequired,
+      value,
+      context,
+      schema.additionalProperties
+    )
+  ) {
+    return true
+  }
+  return (
+    mappedBranches.length > 0 &&
+    mappedBranches.every((option: unknown) =>
+      rejectsValue(option, value, context, combinedRequired)
+    )
+  )
 }
 
 /** `rejectsValue` for a component, which is built by `generateZodSchema`. */
@@ -1504,33 +2088,71 @@ function namedRejectsValue(
   ) {
     return !sameJsonValue(schema.const, value)
   }
+  const discriminatorRequired = getDiscriminatorRequiredProperties(
+    context.schemaRegistry,
+    name,
+    context.nameMap
+  )
   if (Array.isArray(schema.allOf)) {
-    const discriminatorRequired = getDiscriminatorRequiredProperties(
-      context.schemaRegistry,
-      name,
-      context.nameMap
-    )
     return allOfRejectsValue(schema, value, context, discriminatorRequired)
+  }
+  if (schema.not && !schema.$ref) {
+    return rejectsValue(schema, value, context, discriminatorRequired)
+  }
+  if (Array.isArray(schema.oneOf) && !schema.$ref) {
+    return oneOfRejectsValue(schema, value, context, discriminatorRequired)
+  }
+  if (
+    Array.isArray(schema.anyOf) &&
+    !schema.$ref &&
+    !hasSiblingObjectConstraints(schema)
+  ) {
+    if (schema.type === "object" && !isJsonObject(value)) return true
+    if (schema.type === "array") {
+      if (!Array.isArray(value)) return true
+      if (
+        hasSiblingArrayConstraints(schema) &&
+        arrayRejectsValue(schema, value, context)
+      ) {
+        return true
+      }
+    }
+    const combinedRequired = new Set([
+      ...(schema.required ?? []),
+      ...discriminatorRequired,
+    ])
+    const missingRequired = getMissingRequiredKeys(
+      combinedRequired,
+      schema.anyOf,
+      context.schemaRegistry
+    )
+    if (
+      missingRequired.length > 0 &&
+      isJsonObject(value) &&
+      missingRequired.some(
+        (key) => !Object.hasOwn(value, key) || value[key] === undefined
+      )
+    ) {
+      return true
+    }
+    return (
+      schema.anyOf.length > 0 &&
+      schema.anyOf.every((option: unknown) =>
+        rejectsValue(option, value, context, combinedRequired)
+      )
+    )
   }
   if (schema.type === "object" || schema.properties) {
     return objectRejectsValue(
       schema.properties ?? {},
       namedRequired(refName, schema, context),
       value,
-      context
+      context,
+      schema.additionalProperties
     )
   }
   if (schema.type === "array") return arrayRejectsValue(schema, value, context)
-  return rejectsValue(
-    schema,
-    value,
-    context,
-    getDiscriminatorRequiredProperties(
-      context.schemaRegistry,
-      name,
-      context.nameMap
-    )
-  )
+  return rejectsValue(schema, value, context, discriminatorRequired)
 }
 
 /**
@@ -1541,6 +2163,128 @@ function namedRejectsValue(
  * recorded build is checked as a merge. Answers false unless every part is a
  * plain object.
  */
+/**
+ * Conservative matcher for `not` default validation: returns `true` only when
+ * `value` is guaranteed to satisfy `schema` (so `not: schema` definitely rejects it).
+ */
+function definitelyMatchesNot(
+  schema: any,
+  value: unknown,
+  context: DefaultContext,
+  seenRefs = new Set<string>()
+): boolean {
+  if (!isJsonObject(schema)) return false
+  if (typeof schema.$ref === "string") {
+    const refName = extractRefName(schema.$ref)
+    if (seenRefs.has(refName)) return false
+    const target = context.schemaRegistry?.[refName]
+    if (!isJsonObject(target)) return false
+    const nextSeen = new Set(seenRefs)
+    nextSeen.add(refName)
+    return definitelyMatchesNot(target, value, context, nextSeen)
+  }
+  if (schema.type === "string" && schema.maxLength === 0) {
+    return typeof value === "string" && value.length === 0
+  }
+  const unsupportedKeys = [
+    "allOf",
+    "oneOf",
+    "anyOf",
+    "not",
+    "pattern",
+    "format",
+    "minLength",
+    "maxLength",
+    "minimum",
+    "maximum",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "multipleOf",
+    "minItems",
+    "maxItems",
+    "uniqueItems",
+    "additionalProperties",
+  ]
+  if (unsupportedKeys.some((key) => schema[key] !== undefined)) return false
+  if (value === null && isNullableSchema(schema)) return true
+  if (schema.const !== undefined) return sameJsonValue(schema.const, value)
+  if (Array.isArray(schema.enum)) return enumIncludes(schema.enum, value)
+  if (schema.type === "object" || isJsonObject(schema.properties)) {
+    if (!isJsonObject(value)) return false
+    if (
+      Array.isArray(schema.required) &&
+      schema.required.some(
+        (key: string) => !Object.hasOwn(value, key) || value[key] === undefined
+      )
+    ) {
+      return false
+    }
+    for (const [propKey, propSchema] of Object.entries(
+      schema.properties ?? {}
+    )) {
+      if (
+        Object.hasOwn(value, propKey) &&
+        !definitelyMatchesNot(propSchema, value[propKey], context, seenRefs)
+      ) {
+        return false
+      }
+    }
+    return true
+  }
+  switch (schema.type) {
+    case "string":
+      return typeof value === "string"
+    case "boolean":
+      return typeof value === "boolean"
+    case "null":
+      return value === null
+    case "number":
+      return typeof value === "number"
+    case "integer":
+      return Number.isInteger(value)
+    default:
+      return false
+  }
+}
+
+function unwrapSingleBranchObject(
+  schema: any,
+  refName: string | undefined,
+  schemaRegistry?: Record<string, unknown>,
+  visited = new Set<unknown>()
+): { schema: any; refName?: string } {
+  let current = schema
+  let currentRef = refName
+  while (isJsonObject(current) && !visited.has(current)) {
+    visited.add(current)
+    const singleBranch =
+      Array.isArray(current.oneOf) &&
+      current.oneOf.length === 1 &&
+      !current.discriminator?.propertyName &&
+      !hasSiblingObjectConstraints(current) &&
+      !current.not
+        ? current.oneOf[0]
+        : Array.isArray(current.anyOf) &&
+            current.anyOf.length === 1 &&
+            !hasSiblingObjectConstraints(current) &&
+            !current.not
+          ? current.anyOf[0]
+          : undefined
+    if (!singleBranch) break
+    if (typeof singleBranch?.$ref === "string") {
+      const targetRef = extractRefName(singleBranch.$ref)
+      const target = schemaRegistry?.[targetRef]
+      if (!target) break
+      currentRef = targetRef
+      current = target
+      continue
+    }
+    current = singleBranch
+    currentRef = undefined
+  }
+  return { schema: current, refName: currentRef }
+}
+
 function allOfRejectsValue(
   schema: any,
   value: unknown,
@@ -1556,42 +2300,71 @@ function allOfRejectsValue(
     context.schemaRegistry
   )
   for (const key of extraRequired) mergedRequired.add(key)
+  if (parts.length === 1) {
+    return rejectsValue(parts[0], value, context, mergedRequired)
+  }
   const objects: {
     properties: Record<string, any>
     required: Set<string>
     context: DefaultContext
+    additionalProperties?: unknown
   }[] = []
   for (const part of parts) {
-    const source = resolveRefSchema(part, context.schemaRegistry)
+    const initialRef = part.$ref ? extractRefName(part.$ref) : undefined
+    const resolvedSource = resolveRefSchema(part, context.schemaRegistry)
+    const unwrapped = unwrapSingleBranchObject(
+      resolvedSource,
+      initialRef,
+      context.schemaRegistry
+    )
+    const source = unwrapped.schema
+    const effectiveRef = unwrapped.refName
     const plainObject =
       isJsonObject(source) &&
       (source.type === "object" || isJsonObject(source.properties)) &&
       !["allOf", "oneOf", "anyOf", "not", "enum", "const"].some(
         (key) => source[key] !== undefined
       )
-    if (!plainObject) return false
+    if (!plainObject) {
+      if (
+        readBuild(context.options.mergedAllOfs, schema, context.component) ===
+        true
+      ) {
+        return false
+      }
+      return parts.some((entry) =>
+        rejectsValue(entry, value, context, mergedRequired)
+      )
+    }
     // A referenced part's properties were built when its component was.
-    const refName = part.$ref ? extractRefName(part.$ref) : undefined
+    const partRequired = effectiveRef
+      ? new Set([
+          ...namedRequired(effectiveRef, source, context),
+          ...(initialRef && initialRef !== effectiveRef
+            ? namedRequired(initialRef, resolvedSource, context)
+            : []),
+        ])
+      : new Set([
+          ...mergedRequired,
+          ...(Array.isArray(source.required) ? source.required : []),
+        ])
     objects.push({
       properties: source.properties ?? {},
-      required: refName
-        ? namedRequired(refName, source, context)
-        : mergedRequired,
-      context: refName ? refContext(refName, context) : context,
+      required: partRequired,
+      context: effectiveRef ? refContext(effectiveRef, context) : context,
+      additionalProperties: source.additionalProperties,
     })
   }
   if (
     readBuild(context.options.mergedAllOfs, schema, context.component) === false
   ) {
     return objects.some((part) =>
-      Object.entries(part.properties).some(([key, propSchema]) =>
-        propertyRejectsValue(
-          key,
-          propSchema,
-          part.required,
-          value,
-          part.context
-        )
+      objectRejectsValue(
+        part.properties,
+        part.required,
+        value,
+        part.context,
+        part.additionalProperties
       )
     )
   }
@@ -1608,15 +2381,31 @@ function allOfRejectsValue(
       else required.delete(key)
     }
   }
-  return [...properties].some(([key, property]) =>
-    propertyRejectsValue(
-      key,
-      property.schema,
-      required,
-      value,
-      property.context
+  if (
+    [...properties].some(([key, property]) =>
+      propertyRejectsValue(
+        key,
+        property.schema,
+        required,
+        value,
+        property.context
+      )
     )
-  )
+  ) {
+    return true
+  }
+  const lastPart = objects[objects.length - 1]
+  if (lastPart?.additionalProperties === false) {
+    return Object.keys(value).some((key) => !properties.has(key))
+  }
+  if (isJsonObject(lastPart?.additionalProperties)) {
+    return Object.entries(value).some(
+      ([key, item]) =>
+        !properties.has(key) &&
+        rejectsValue(lastPart.additionalProperties, item, lastPart.context)
+    )
+  }
+  return false
 }
 
 /** Required names of a component object, including its discriminator. */
@@ -1640,12 +2429,28 @@ function objectRejectsValue(
   properties: Record<string, any>,
   required: Set<string>,
   value: unknown,
-  context: DefaultContext
+  context: DefaultContext,
+  additionalProperties?: unknown
 ): boolean {
   if (!isJsonObject(value)) return true
-  return Object.entries(properties).some(([key, propSchema]) =>
-    propertyRejectsValue(key, propSchema, required, value, context)
-  )
+  if (
+    Object.entries(properties).some(([key, propSchema]) =>
+      propertyRejectsValue(key, propSchema, required, value, context)
+    )
+  ) {
+    return true
+  }
+  if (additionalProperties === false) {
+    return Object.keys(value).some((key) => !Object.hasOwn(properties, key))
+  }
+  if (isJsonObject(additionalProperties)) {
+    return Object.entries(value).some(
+      ([key, item]) =>
+        !Object.hasOwn(properties, key) &&
+        rejectsValue(additionalProperties, item, context)
+    )
+  }
+  return false
 }
 
 function propertyRejectsValue(

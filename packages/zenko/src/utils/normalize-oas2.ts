@@ -37,6 +37,7 @@ const OAS2_SCHEMA_KEYS = [
   "uniqueItems",
   "multipleOf",
   "additionalProperties",
+  "x-nullable",
 ] as const
 
 type JsonObject = Record<string, unknown>
