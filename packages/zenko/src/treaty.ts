@@ -84,10 +84,16 @@ function buildQueryString(query: Record<string, unknown>): string {
   return parts.length ? `?${parts.join("&")}` : ""
 }
 
-/** `application/json`, or a `+json` type such as `application/problem+json`. */
+/**
+ * `application/json`, or a `+json` type such as `application/problem+json`.
+ * Reads the first value of a repeated header.
+ */
 function isJsonContentType(contentType: string): boolean {
-  const mediaType = contentType.split(";")[0]?.trim().toLowerCase() ?? ""
-  return mediaType === "application/json" || mediaType.endsWith("+json")
+  const mediaType = contentType.split(/[;,]/)[0]?.trim().toLowerCase() ?? ""
+  return (
+    mediaType === "application/json" ||
+    (mediaType.includes("/") && mediaType.endsWith("+json"))
+  )
 }
 
 async function readRawBody(response: Response): Promise<string> {

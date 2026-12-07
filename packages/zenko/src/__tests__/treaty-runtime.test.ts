@@ -235,6 +235,7 @@ describe("createTreatyClient (operations + metadata)", () => {
       [404, "application/problem+json; charset=utf-8", { message: "missing" }],
       [200, "application/vnd.api+json", { id: 42, name: "Neko" }],
       [200, "Application/JSON", { id: 7, name: "Tama" }],
+      [200, "application/json, application/json", { id: 8, name: "Mike" }],
     ] as const) {
       fetchMock.mockResolvedValueOnce(
         new Response(JSON.stringify(body), {
@@ -263,6 +264,47 @@ describe("createTreatyClient (operations + metadata)", () => {
       kind: "success",
       data: { id: 7, name: "Tama" },
     })
+    expect(await call()).toMatchObject({
+      kind: "success",
+      data: { id: 8, name: "Mike" },
+    })
+  })
+
+  test("reads other content types as text (#100)", async () => {
+    const strOk = {
+      method: "get" as const,
+      path: () => "/text",
+      response: z.string(),
+    } as const
+    const fetchMock = mock<typeof fetch>()
+    const client = createTreatyClient({
+      baseUrl: "https://api.test.com",
+      operations: { strOk },
+      operationMetadata: {
+        strOk: {
+          method: "get",
+          path: "/text",
+          successResponses: { "200": "string" },
+        },
+      },
+      options: { fetch: fetchMock as unknown as typeof fetch },
+    })
+    for (const contentType of [
+      'text/plain; profile="application/json"',
+      "application/json-seq",
+      "plain+json",
+    ]) {
+      fetchMock.mockResolvedValueOnce(
+        new Response("{}", {
+          status: 200,
+          headers: { "Content-Type": contentType },
+        })
+      )
+      expect(await client.strOk()).toMatchObject({
+        kind: "success",
+        data: "{}",
+      })
+    }
   })
 })
 
