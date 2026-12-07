@@ -961,14 +961,13 @@ function buildZodType(
         baseExpr.acceptsNull
       )
     }
+    // Required names from outside must not change the negated schema.
     const notExpr = getZodExprFromSchema(
       notSchema,
       options,
       nameMap,
       schemaRegistry,
-      currentSchemaName,
-      undefined,
-      inheritedRequired
+      currentSchemaName
     )
     // The check runs on the raw input: the base schema strips undeclared
     // keys, which `not` must still see. `z.custom` keeps the base input type.

@@ -1290,6 +1290,26 @@ describe("inline specs", () => {
     expect(parses(Choice, text)).toBe(true)
   })
 
+  test("required names from an allOf do not change a negated part", async () => {
+    const file = generateInline("allof-not-required", {
+      Item: {
+        allOf: [
+          { type: "object", required: ["flag"] },
+          {
+            not: {
+              type: "object",
+              properties: { flag: { type: "string" } },
+            },
+          },
+        ],
+      },
+    })
+    expectTypecheck(file)
+    const { Item } = await load(file)
+    expect(parses(Item, {})).toBe(false)
+    expect(parses(Item, { flag: 1 })).toBe(true)
+  })
+
   for (const optionalType of ["nullable", "nullish"] as const) {
     test(`optional nullable fields keep one nullable layer (${optionalType})`, async () => {
       const file = generateInline(
