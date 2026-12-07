@@ -296,6 +296,7 @@ describe("createTreatyClient (operations + metadata)", () => {
       "/thing+json",
       "application/+json",
       "application//thing+json",
+      "application/ thing+json",
     ]) {
       fetchMock.mockResolvedValueOnce(
         new Response("{}", {

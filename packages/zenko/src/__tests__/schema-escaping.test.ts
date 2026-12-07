@@ -943,6 +943,37 @@ describe("inline specs", () => {
     expect(Holder?.safeParse({})).toEqual({ success: true, data: {} })
   })
 
+  test("a shared property keeps each component's default decision", async () => {
+    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+    // One object in two places, as a YAML anchor produces.
+    const shared = { ...ref("Node"), default: {} }
+    const file = generateInline(
+      "shared-property",
+      {
+        Node: {
+          type: "object",
+          properties: {
+            q: { ...ref("NullValue"), default: null },
+            link: ref("Early"),
+          },
+        },
+        NullValue: { type: "null" },
+        Early: { type: "object", properties: { p: shared } },
+        Late: { type: "object", properties: { p: shared } },
+        Holder: {
+          type: "object",
+          properties: { value: { ...ref("Early"), default: {} } },
+        },
+      },
+      "3.1.0"
+    )
+    expectTypecheck(file)
+    const { Holder } = await load(file)
+    // Early applies its default for `p`, so `{}` lacks a key its output
+    // requires and the outer default is dropped.
+    expect(Holder?.safeParse({})).toEqual({ success: true, data: {} })
+  })
+
   test("Swagger 2 x-nullable accepts null", async () => {
     const file = path.join(tempDir, "swagger-x-nullable.ts")
     const swagger = {

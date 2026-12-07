@@ -84,6 +84,9 @@ function buildQueryString(query: Record<string, unknown>): string {
   return parts.length ? `?${parts.join("&")}` : ""
 }
 
+/** An RFC 9110 token, lowercased. */
+const MEDIA_TYPE_TOKEN = /^[!#$%&'*+.^_`|~0-9a-z-]+$/
+
 /**
  * `application/json`, or a `+json` type such as `application/problem+json`.
  * Reads the first value of a repeated header.
@@ -92,6 +95,9 @@ function isJsonContentType(contentType: string): boolean {
   const mediaType = contentType.split(/[;,]/)[0]?.trim().toLowerCase() ?? ""
   const [type, subtype, ...rest] = mediaType.split("/")
   if (!type || !subtype || rest.length > 0) return false
+  if (!MEDIA_TYPE_TOKEN.test(type) || !MEDIA_TYPE_TOKEN.test(subtype)) {
+    return false
+  }
   if (mediaType === "application/json") return true
   // A structured suffix needs a subtype name before it.
   return subtype.length > "+json".length && subtype.endsWith("+json")
