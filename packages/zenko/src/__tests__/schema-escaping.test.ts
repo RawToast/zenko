@@ -675,6 +675,11 @@ describe("inline specs", () => {
       "rejected-defaults",
       {
         Sort: { type: "string", enum: ["asc", "desc"] },
+        Option: { type: "object", properties: { kind: { type: "string" } } },
+        Choice: {
+          oneOf: [{ $ref: "#/components/schemas/Option" }],
+          discriminator: { propertyName: "kind" },
+        },
         Box: {
           type: "object",
           properties: {
@@ -695,6 +700,19 @@ describe("inline specs", () => {
             nestedOk: { ...mode, default: { mode: "on" } },
             nestedBad: { ...mode, default: { mode: "auto" } },
             nestedMissing: { ...mode, default: {} },
+            nullChild: {
+              type: "object",
+              properties: { inner: { type: "null", default: null } },
+              default: {},
+            },
+            optionOk: {
+              $ref: "#/components/schemas/Option",
+              default: { kind: "x" },
+            },
+            optionMissing: {
+              $ref: "#/components/schemas/Option",
+              default: {},
+            },
             shapeBad: {
               properties: { a: { type: "string" } },
               default: ["a"],
@@ -717,6 +735,7 @@ describe("inline specs", () => {
         objectConstOk: { a: 1 },
         refOk: "asc",
         nestedOk: { mode: "on" },
+        optionOk: { kind: "x" },
         unionOk: 5,
       },
     })

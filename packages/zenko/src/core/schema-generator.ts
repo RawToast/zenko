@@ -1390,12 +1390,18 @@ function namedRejectsValue(
   ) {
     return !sameJsonValue(schema.const, value)
   }
-  if (Array.isArray(schema.allOf))
-    return allOfRejectsValue(schema, value, context)
+  const discriminatorRequired = getDiscriminatorRequiredProperties(
+    context.schemaRegistry,
+    name,
+    context.nameMap
+  )
+  if (Array.isArray(schema.allOf)) {
+    return allOfRejectsValue(schema, value, context, discriminatorRequired)
+  }
   if (schema.type === "object" || schema.properties) {
     return objectRejectsValue(
       schema.properties ?? {},
-      new Set(schema.required ?? []),
+      new Set([...(schema.required ?? []), ...discriminatorRequired]),
       value,
       context
     )
@@ -1411,7 +1417,8 @@ function namedRejectsValue(
 function allOfRejectsValue(
   schema: any,
   value: unknown,
-  context: DefaultContext
+  context: DefaultContext,
+  extraRequired: Iterable<string> = []
 ): boolean {
   const parts = buildAllOfSchemas(schema)
   if (!isJsonObject(value)) {
@@ -1434,6 +1441,7 @@ function allOfRejectsValue(
     parts,
     context.schemaRegistry
   )
+  for (const key of extraRequired) required.add(key)
   return objectRejectsValue(properties, required, value, context)
 }
 
@@ -1454,9 +1462,13 @@ function objectRejectsValue(
     // An applied property default makes the key required in the output type.
     const inner = propSchema?.default
     if (inner === undefined) return false
-    return inner === null
-      ? nullish || isNullableSchema(propSchema)
-      : !rejectsValue(propSchema, inner, context)
+    if (inner !== null) return !rejectsValue(propSchema, inner, context)
+    if (nullish) return true
+    const { options, nameMap, schemaRegistry } = context
+    return (
+      getZodExprFromSchema(propSchema, options, nameMap, schemaRegistry)
+        .acceptsNull === true
+    )
   })
 }
 
