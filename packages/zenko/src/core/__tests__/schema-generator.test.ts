@@ -1297,6 +1297,60 @@ describe("applyDefaultModifier behavior", () => {
     expect(result).toContain(".default(null)")
   })
 
+  test("should NOT emit .default(null) when OpenAPI type lists null but validator does not (#89)", () => {
+    const generatedTypes = new Set<string>()
+    const closedEnum = generateZodSchema(
+      "ClosedEnumBox",
+      {
+        type: "object",
+        properties: {
+          flag: {
+            type: ["string", "null"],
+            enum: ["on"],
+            default: null,
+          },
+        },
+      },
+      generatedTypes,
+      defaultOptions
+    )
+    expect(closedEnum).not.toContain(".default(null)")
+
+    const objectUnion = generateZodSchema(
+      "ObjectUnionBox",
+      {
+        type: "object",
+        properties: {
+          meta: {
+            type: ["object", "null"],
+            properties: { note: { type: "string" } },
+            default: null,
+          },
+        },
+      },
+      generatedTypes,
+      defaultOptions
+    )
+    expect(objectUnion).not.toContain(".default(null)")
+
+    const excludesNull = generateZodSchema(
+      "ExcludesNullBox",
+      {
+        type: "object",
+        properties: {
+          value: {
+            type: ["string", "null"],
+            not: { const: null },
+            default: null,
+          },
+        },
+      },
+      generatedTypes,
+      defaultOptions
+    )
+    expect(excludesNull).not.toContain(".default(null)")
+  })
+
   test("should emit non-null defaults normally", () => {
     const schemaRegistry = {
       Config: {
