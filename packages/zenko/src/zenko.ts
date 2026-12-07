@@ -997,6 +997,12 @@ type HeaderTypeSet = {
   types?: Set<HeaderPrimitiveKind>
   /** Distinct allowed array item schemas (preserved as separate branches across unions). */
   arrayItems?: HeaderTypeSet[]
+  /** Preserved overlapping `oneOf` branches that require an exact single match. */
+  exclusiveBranches?: HeaderTypeSet[]
+  /** Preserved `anyOf` branches when a nested branch uses `exclusiveBranches`. */
+  unionBranches?: HeaderTypeSet[]
+  /** True when an outer OAS 3.0 `nullable: true` widens `exclusiveBranches` to allow null. */
+  outerNullable?: boolean
   acceptsNull: boolean
   /** True when null was explicitly admitted (e.g. `{ type: "null" }`, `nullable: true`). */
   explicitNull?: boolean
@@ -1031,7 +1037,120 @@ function mapSingleHeaderTypeKind(schemaType: unknown): HeaderPrimitiveKind {
   }
 }
 
+function isImpossibleHeaderSet(set: HeaderTypeSet): boolean {
+  return (
+    !set.exclusiveBranches &&
+    set.types !== undefined &&
+    set.types.size === 0 &&
+    !set.acceptsNull
+  )
+}
+
+function headerSetsOverlap(a: HeaderTypeSet, b: HeaderTypeSet): boolean {
+  if (isImpossibleHeaderSet(a) || isImpossibleHeaderSet(b)) return false
+  if (a.acceptsNull && b.acceptsNull) return true
+  if (a.types === undefined || b.types === undefined) return true
+  return [...a.types].some((kind) => b.types!.has(kind))
+}
+
+function oneOfHeaderTypeSets(branches: HeaderTypeSet[]): HeaderTypeSet {
+  if (branches.length === 0) {
+    return {
+      types: new Set(),
+      acceptsNull: false,
+      explicitNull: false,
+      composed: true,
+    }
+  }
+  if (branches.length === 1) {
+    return { ...branches[0]!, composed: true }
+  }
+  let overlaps = branches.some(
+    (branch) => branch.exclusiveBranches !== undefined
+  )
+  for (let i = 0; !overlaps && i < branches.length; i++) {
+    for (let j = i + 1; j < branches.length; j++) {
+      if (headerSetsOverlap(branches[i]!, branches[j]!)) {
+        overlaps = true
+        break
+      }
+    }
+  }
+  if (!overlaps) {
+    return unionHeaderTypeSets(branches)
+  }
+  const union = unionHeaderTypeSets(branches)
+  const nullBranches = branches.filter((branch) => branch.acceptsNull)
+  const acceptsNull = nullBranches.length === 1
+  const explicitNull = acceptsNull && nullBranches[0]?.explicitNull === true
+  return {
+    types: union.types,
+    arrayItems: union.arrayItems,
+    acceptsNull,
+    explicitNull,
+    exclusiveBranches: branches.map((branch) => ({
+      ...branch,
+      composed: true,
+    })),
+    composed: true,
+  }
+}
+
 function intersectHeaderTypeSets(sets: HeaderTypeSet[]): HeaderTypeSet {
+  const exclusiveSets = sets.filter(
+    (set) => set.exclusiveBranches !== undefined
+  )
+  if (exclusiveSets.length > 0) {
+    const firstExclusive = exclusiveSets[0]!
+    const rest = sets.filter((set) => set !== firstExclusive)
+    if (rest.length > 0) {
+      const restSet =
+        rest.length === 1 ? rest[0]! : intersectHeaderTypeSets(rest)
+      const narrowed = firstExclusive.exclusiveBranches!.map((branch) =>
+        intersectHeaderTypeSets([branch, restSet])
+      )
+      const result = oneOfHeaderTypeSets(narrowed)
+      if (firstExclusive.outerNullable && restSet.acceptsNull) {
+        return {
+          ...result,
+          acceptsNull: true,
+          explicitNull: true,
+          ...(result.exclusiveBranches || result.unionBranches
+            ? { outerNullable: true }
+            : {}),
+        }
+      }
+      return result
+    }
+    return firstExclusive
+  }
+
+  const unionBranchSets = sets.filter((set) => set.unionBranches !== undefined)
+  if (unionBranchSets.length > 0) {
+    const firstUnion = unionBranchSets[0]!
+    const rest = sets.filter((set) => set !== firstUnion)
+    if (rest.length > 0) {
+      const restSet =
+        rest.length === 1 ? rest[0]! : intersectHeaderTypeSets(rest)
+      const narrowed = firstUnion.unionBranches!.map((branch) =>
+        intersectHeaderTypeSets([branch, restSet])
+      )
+      const result = unionHeaderTypeSets(narrowed)
+      if (firstUnion.outerNullable && restSet.acceptsNull) {
+        return {
+          ...result,
+          acceptsNull: true,
+          explicitNull: true,
+          ...(result.exclusiveBranches || result.unionBranches
+            ? { outerNullable: true }
+            : {}),
+        }
+      }
+      return result
+    }
+    return firstUnion
+  }
+
   const acceptsNull = sets.every((set) => set.acceptsNull)
   const explicitNull =
     acceptsNull && sets.some((set) => set.explicitNull === true)
@@ -1074,6 +1193,20 @@ function unionHeaderTypeSets(sets: HeaderTypeSet[]): HeaderTypeSet {
   }
   const acceptsNull = sets.some((set) => set.acceptsNull)
   const explicitNull = sets.some((set) => set.explicitNull === true)
+  if (
+    sets.some(
+      (set) =>
+        set.exclusiveBranches !== undefined || set.unionBranches !== undefined
+    )
+  ) {
+    return {
+      types: undefined,
+      acceptsNull,
+      explicitNull,
+      unionBranches: sets.map((set) => ({ ...set, composed: true })),
+      composed: true,
+    }
+  }
   let types: Set<HeaderPrimitiveKind> | undefined = new Set()
   for (const set of sets) {
     if (set.types === undefined) {
@@ -1103,6 +1236,29 @@ function renderHeaderTypeSet(set: HeaderTypeSet): {
   code: string
   acceptsNull: boolean
 } {
+  if (set.exclusiveBranches) {
+    const renderedBranches = set.exclusiveBranches.map((branch) =>
+      renderHeaderTypeSet({ ...branch, composed: true })
+    )
+    const expr = `((branches) => { const union = z.union(branches); return z.custom<z.input<typeof union>>().superRefine((value, ctx) => { if (branches.filter((branch) => branch.safeParse(value).success).length > 1) { ctx.addIssue({ code: "custom", message: "Value must match exactly one schema in oneOf" }); } }).pipe(union); })([${renderedBranches.map((branch) => branch.code).join(", ")}] as const)`
+    if (set.outerNullable) {
+      return { code: `${expr}.nullable()`, acceptsNull: true }
+    }
+    return { code: expr, acceptsNull: set.acceptsNull }
+  }
+  if (set.unionBranches) {
+    const renderedBranches = set.unionBranches.map((branch) =>
+      renderHeaderTypeSet({ ...branch, composed: true })
+    )
+    const expr =
+      renderedBranches.length === 1
+        ? renderedBranches[0]!.code
+        : `z.union([${renderedBranches.map((branch) => branch.code).join(", ")}])`
+    if (set.outerNullable) {
+      return { code: `${expr}.nullable()`, acceptsNull: true }
+    }
+    return { code: expr, acceptsNull: set.acceptsNull }
+  }
   if (set.types === undefined) {
     return set.explicitNull
       ? { code: "z.string().nullable()", acceptsNull: true }
@@ -1345,7 +1501,7 @@ function mapHeaderSchemaToTypeSet(
     const branches = schema.oneOf.map((branch: any) =>
       mapHeaderSchemaToTypeSet(branch, schemaRegistry, isOas31, visited)
     )
-    constraints.push(unionHeaderTypeSets(branches))
+    constraints.push(oneOfHeaderTypeSets(branches))
   }
 
   if (Array.isArray(schema.anyOf)) {
@@ -1377,7 +1533,14 @@ function mapHeaderSchemaToTypeSet(
       ? constraints[0]!
       : intersectHeaderTypeSets(constraints)
   if (schema.nullable === true) {
-    result = { ...result, acceptsNull: true, explicitNull: true }
+    result = {
+      ...result,
+      acceptsNull: true,
+      explicitNull: true,
+      ...(result.exclusiveBranches || result.unionBranches
+        ? { outerNullable: true }
+        : {}),
+    }
   }
   return result
 }

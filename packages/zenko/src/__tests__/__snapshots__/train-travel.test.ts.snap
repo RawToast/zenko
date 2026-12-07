@@ -86,7 +86,7 @@ export const BookingPayment = z.object({
   id: z.string().uuid().optional(),
   amount: z.number().optional(),
   currency: z.enum(["bam", "bgn", "chf", "eur", "gbp", "nok", "sek", "try"]).optional(),
-  source: z.union([z.object({
+  source: ((branches) => { const union = z.union(branches); return z.custom<z.input<typeof union>>().superRefine((value, ctx) => { if (branches.filter((branch) => branch.safeParse(value).success).length > 1) { ctx.addIssue({ code: "custom", message: "Value must match exactly one schema in oneOf" }); } }).pipe(union); })([z.object({
   object: z.literal("card").optional(),
   name: z.string(),
   number: z.string(),
@@ -106,7 +106,7 @@ export const BookingPayment = z.object({
   account_type: z.enum(["individual", "company"]),
   bank_name: z.string(),
   country: z.string(),
-})]).optional(),
+})] as const).optional(),
   status: z.enum(["pending", "succeeded", "failed"]).optional(),
 });
 

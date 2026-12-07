@@ -2484,6 +2484,93 @@ describe("nullable headers", () => {
     )
   })
 
+  test("enforces exclusive oneOf semantics on overlapping header branches", async () => {
+    const file = path.join(tempDir, "nullable-headers-exclusive-oneof.ts")
+    const spec = {
+      openapi: "3.0.3",
+      info: { title: "Exclusive oneOf headers", version: "1.0.0" },
+      paths: {
+        "/dup": {
+          get: {
+            operationId: "dupString",
+            parameters: [
+              {
+                name: "X-Dup",
+                in: "header",
+                required: true,
+                schema: { oneOf: [{ type: "string" }, { type: "string" }] },
+              },
+            ],
+            responses: { "204": { description: "ok" } },
+          },
+        },
+        "/null-overlap": {
+          get: {
+            operationId: "nullOverlap",
+            parameters: [
+              {
+                name: "X-Null-Overlap",
+                in: "header",
+                required: true,
+                schema: {
+                  oneOf: [{ type: "string", nullable: true }, { type: "null" }],
+                },
+              },
+            ],
+            responses: { "204": { description: "ok" } },
+          },
+        },
+        "/allof-anyof-oneof": {
+          get: {
+            operationId: "allOfAnyOfOneOf",
+            parameters: [
+              {
+                name: "X-Composed-OneOf",
+                in: "header",
+                required: true,
+                schema: {
+                  allOf: [
+                    {
+                      anyOf: [
+                        { oneOf: [{ type: "string" }, { type: "string" }] },
+                        { type: "number" },
+                      ],
+                    },
+                    { type: "string" },
+                  ],
+                },
+              },
+            ],
+            responses: { "204": { description: "ok" } },
+          },
+        },
+      },
+    } as unknown as OpenAPISpec
+    fs.writeFileSync(file, generate(spec))
+    expectTypecheck(file)
+    const { headerSchemas } = (await import(file)) as {
+      headerSchemas: {
+        dupString: Parser
+        nullOverlap: Parser
+        allOfAnyOfOneOf: Parser
+      }
+    }
+    // Two identical string branches match every string twice -> must reject
+    expect(parses(headerSchemas.dupString, { "X-Dup": "abc" })).toBe(false)
+    expect(parses(headerSchemas.dupString, { "X-Dup": null })).toBe(false)
+    // "abc" matches only branch 1; null matches both branches -> rejected
+    expect(parses(headerSchemas.nullOverlap, { "X-Null-Overlap": "abc" })).toBe(
+      true
+    )
+    expect(parses(headerSchemas.nullOverlap, { "X-Null-Overlap": null })).toBe(
+      false
+    )
+    // allOf narrowing anyOf([oneOf([string, string]), number]) to string still rejects strings
+    expect(
+      parses(headerSchemas.allOfAnyOfOneOf, { "X-Composed-OneOf": "abc" })
+    ).toBe(false)
+  })
+
   for (const optionalType of ["optional", "nullable", "nullish"] as const) {
     test(`optional nullable header avoids double nullable (${optionalType})`, async () => {
       const file = path.join(tempDir, `nullable-header-${optionalType}.ts`)
@@ -3253,6 +3340,142 @@ describe("named type: object with oneOf", () => {
     expect(DefaultHolder?.safeParse({})).toEqual({
       success: true,
       data: { goodNotDefault: { name: "alice" } },
+    })
+  })
+
+  test("enforces exclusive oneOf matching and allows sibling defaults alongside strict branches", async () => {
+    const file = generateInline("exclusive-oneof-and-strict-sibling", {
+      ExclusiveAB: {
+        type: "object",
+        oneOf: [
+          {
+            type: "object",
+            required: ["a"],
+            properties: { a: { type: "string" } },
+          },
+          {
+            type: "object",
+            required: ["b"],
+            properties: { b: { type: "string" } },
+          },
+        ],
+      },
+      DoubleNullOneOf: {
+        oneOf: [
+          { type: "string", nullable: true },
+          { type: "number", nullable: true },
+        ],
+      },
+      SiblingDefaultStrictBranch: {
+        type: "object",
+        properties: {
+          a: { type: "string", default: "base" },
+        },
+        oneOf: [
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["b"],
+            properties: { b: { type: "number" } },
+          },
+        ],
+      },
+      SiblingDefaultTwoStrictBranches: {
+        type: "object",
+        properties: {
+          a: { type: "string", default: "base" },
+        },
+        oneOf: [
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["b"],
+            properties: { b: { type: "number" } },
+          },
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["c"],
+            properties: { c: { type: "string" } },
+          },
+        ],
+      },
+      NullableConstOverlap: {
+        oneOf: [
+          {
+            type: "object",
+            required: ["kind"],
+            properties: { kind: { const: "a", nullable: true } },
+          },
+          {
+            type: "object",
+            required: ["kind"],
+            properties: { kind: { const: "b", nullable: true } },
+          },
+        ],
+      },
+      DefaultCheck: {
+        type: "object",
+        properties: {
+          bothBranches: {
+            $ref: "#/components/schemas/ExclusiveAB",
+            default: { a: "a", b: "b" },
+          },
+          singleBranch: {
+            $ref: "#/components/schemas/ExclusiveAB",
+            default: { a: "a" },
+          },
+        },
+      },
+    })
+    expectTypecheck(file)
+    const {
+      ExclusiveAB,
+      DoubleNullOneOf,
+      SiblingDefaultStrictBranch,
+      SiblingDefaultTwoStrictBranches,
+      NullableConstOverlap,
+      DefaultCheck,
+    } = await load(file)
+
+    expect(parses(ExclusiveAB, { a: "a" })).toBe(true)
+    expect(parses(ExclusiveAB, { b: "b" })).toBe(true)
+    expect(parses(ExclusiveAB, { a: "a", b: "b" })).toBe(false)
+    expect(parses(ExclusiveAB, {})).toBe(false)
+
+    expect(parses(DoubleNullOneOf, "ok")).toBe(true)
+    expect(parses(DoubleNullOneOf, 1)).toBe(true)
+    expect(parses(DoubleNullOneOf, null)).toBe(false)
+
+    // Sibling default key `a` is not rejected by strict branch's additionalProperties: false
+    expect(SiblingDefaultStrictBranch?.safeParse({ b: 1 })).toEqual({
+      success: true,
+      data: { a: "base", b: 1 },
+    })
+    // Original input with an extra key is still rejected by strict branch
+    expect(parses(SiblingDefaultStrictBranch, { b: 1, extra: 2 })).toBe(false)
+
+    expect(SiblingDefaultTwoStrictBranches?.safeParse({ b: 1 })).toEqual({
+      success: true,
+      data: { a: "base", b: 1 },
+    })
+    expect(SiblingDefaultTwoStrictBranches?.safeParse({ c: "hi" })).toEqual({
+      success: true,
+      data: { a: "base", c: "hi" },
+    })
+    expect(parses(SiblingDefaultTwoStrictBranches, { b: 1, c: "hi" })).toBe(
+      false
+    )
+
+    // Nullable const properties overlap on null and must reject { kind: null }
+    expect(parses(NullableConstOverlap, { kind: "a" })).toBe(true)
+    expect(parses(NullableConstOverlap, { kind: "b" })).toBe(true)
+    expect(parses(NullableConstOverlap, { kind: null })).toBe(false)
+
+    // Multi-matching default is skipped; single-matching default is kept
+    expect(DefaultCheck?.safeParse({})).toEqual({
+      success: true,
+      data: { singleBranch: { a: "a" } },
     })
   })
 })

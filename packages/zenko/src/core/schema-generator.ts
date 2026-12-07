@@ -694,8 +694,339 @@ function wrapArrayTypeGuard(build: ZodBuild): ZodBuild {
 
 function wrapSafeIntersection(left: ZodBuild, right: ZodBuild): ZodBuild {
   return zodBuild(
-    `((left, right) => z.custom<z.input<typeof left> & z.input<typeof right>>().transform((value, ctx): z.output<typeof left> & z.output<typeof right> => { const l = left.safeParse(value); if (!l.success) { for (const issue of l.error.issues) ctx.addIssue({ ...issue }); return z.NEVER; } const r = right.safeParse(value); if (!r.success) { for (const issue of r.error.issues) ctx.addIssue({ ...issue }); return z.NEVER; } const isObj = (v: unknown): v is { [k: string]: unknown } => typeof v === "object" && v !== null && ({}).toString.call(v) !== "[object Array]"; const isArr = (v: unknown): v is unknown[] => ({}).toString.call(v) === "[object Array]"; const merge = (a: unknown, b: unknown): unknown => { if (isArr(a) && isArr(b) && a.length === b.length) return a.map((item, i) => merge(item, b[i])); if (isObj(a) && isObj(b)) { const out: { [k: string]: unknown } = { ...a }; for (const k in b) { if (({}).hasOwnProperty.call(b, k)) out[k] = ({}).hasOwnProperty.call(a, k) ? merge(a[k], b[k]) : b[k]; } return out; } return b; }; const merged = merge(l.data, r.data); const recheckL = left.safeParse(merged); if (!recheckL.success) { for (const issue of recheckL.error.issues) ctx.addIssue({ ...issue }); return z.NEVER; } const recheckR = right.safeParse(merged); if (!recheckR.success) { for (const issue of recheckR.error.issues) ctx.addIssue({ ...issue }); return z.NEVER; } return merged as z.output<typeof left> & z.output<typeof right>; }))(${left.code}, ${right.code})`,
+    `((left, right) => z.custom<z.input<typeof left> & z.input<typeof right>>().transform((value, ctx): z.output<typeof left> & z.output<typeof right> => { const l = left.safeParse(value); if (!l.success) { for (const issue of l.error.issues) ctx.addIssue({ ...issue }); return z.NEVER; } const r = right.safeParse(value); if (!r.success) { for (const issue of r.error.issues) ctx.addIssue({ ...issue }); return z.NEVER; } const isObj = (v: unknown): v is { [k: string]: unknown } => typeof v === "object" && v !== null && ({}).toString.call(v) !== "[object Array]"; const isArr = (v: unknown): v is unknown[] => ({}).toString.call(v) === "[object Array]"; const merge = (a: unknown, b: unknown): unknown => { if (isArr(a) && isArr(b) && a.length === b.length) return a.map((item, i) => merge(item, b[i])); if (isObj(a) && isObj(b)) { const out: { [k: string]: unknown } = { ...a }; for (const k in b) { if (({}).hasOwnProperty.call(b, k)) out[k] = ({}).hasOwnProperty.call(a, k) ? merge(a[k], b[k]) : b[k]; } return out; } return b; }; const isUnrecognizedOnly = (issues: readonly { code?: string; errors?: unknown }[]): boolean => issues.length > 0 && issues.every((issue) => issue.code === "unrecognized_keys" || (issue.code === "invalid_union" && isArr(issue.errors) && issue.errors.some((branchIssues) => isArr(branchIssues) && isUnrecognizedOnly(branchIssues as readonly { code?: string; errors?: unknown }[])))); const merged = merge(l.data, r.data); const recheckL = left.safeParse(merged); if (!recheckL.success && !isUnrecognizedOnly(recheckL.error.issues)) { for (const issue of recheckL.error.issues) { if (issue.code !== "unrecognized_keys") ctx.addIssue({ ...issue }); } return z.NEVER; } const recheckR = right.safeParse(merged); if (!recheckR.success && !isUnrecognizedOnly(recheckR.error.issues)) { for (const issue of recheckR.error.issues) { if (issue.code !== "unrecognized_keys") ctx.addIssue({ ...issue }); } return z.NEVER; } return merged as z.output<typeof left> & z.output<typeof right>; }))(${left.code}, ${right.code})`,
     intersectionAcceptsNull([left.acceptsNull, right.acceptsNull])
+  )
+}
+
+type JsonKind = "null" | "boolean" | "number" | "string" | "array" | "object"
+
+type BranchSignature = {
+  /** Possible JSON kinds; `undefined` means any kind may match. */
+  types?: Set<JsonKind>
+  /** Required object properties constrained to a closed set of primitive literals. */
+  requiredLiterals: Map<string, Set<DiscriminatorValue>>
+}
+
+function jsValueJsonKind(value: unknown): JsonKind {
+  if (value === null) return "null"
+  if (typeof value === "boolean") return "boolean"
+  if (typeof value === "number") return "number"
+  if (typeof value === "string") return "string"
+  if (Array.isArray(value)) return "array"
+  return "object"
+}
+
+function extractClosedPrimitiveLiterals(
+  schema: any,
+  options: SchemaOptions,
+  schemaRegistry?: Record<string, unknown>,
+  nameMap?: Map<string, string>,
+  visited = new Set<string>()
+): Set<DiscriminatorValue> | undefined {
+  if (!isJsonObject(schema)) return undefined
+  if (typeof schema.$ref === "string") {
+    const refName = extractRefName(schema.$ref)
+    if (visited.has(refName)) return undefined
+    const target = schemaRegistry?.[refName]
+    if (!target) return undefined
+    const resolvedName = nameMap?.get(refName) ?? refName
+    if (opensEnum(resolvedName, target, options)) return undefined
+    const nextVisited = new Set(visited)
+    nextVisited.add(refName)
+    return extractClosedPrimitiveLiterals(
+      target,
+      options,
+      schemaRegistry,
+      nameMap,
+      nextVisited
+    )
+  }
+  if (
+    isNullableSchema(schema) ||
+    schema.default !== undefined ||
+    (Array.isArray(schema.type) && schema.type.includes("null"))
+  ) {
+    return undefined
+  }
+  if (schema.const !== undefined && isPrimitiveConstValue(schema.const)) {
+    return new Set([schema.const])
+  }
+  if (
+    Array.isArray(schema.enum) &&
+    schema.enum.length > 0 &&
+    schema.enum.every(isPrimitiveConstValue)
+  ) {
+    return new Set(schema.enum as DiscriminatorValue[])
+  }
+  return undefined
+}
+
+function getBranchSignature(
+  schema: any,
+  buildAcceptsNull: NullAcceptance,
+  options: SchemaOptions,
+  schemaRegistry?: Record<string, unknown>,
+  nameMap?: Map<string, string>,
+  inheritedRequired?: Set<string>,
+  visited = new Set<string>()
+): BranchSignature {
+  const empty = (): BranchSignature => ({
+    types: undefined,
+    requiredLiterals: new Map(),
+  })
+  if (!isJsonObject(schema)) return empty()
+
+  if (typeof schema.$ref === "string") {
+    const refName = extractRefName(schema.$ref)
+    if (visited.has(refName)) return empty()
+    const target = schemaRegistry?.[refName]
+    if (!target) return empty()
+    const resolvedName = nameMap?.get(refName) ?? refName
+    const nextVisited = new Set(visited)
+    nextVisited.add(refName)
+    if (opensEnum(resolvedName, target, options)) {
+      const types = new Set<JsonKind>(["string"])
+      if (Array.isArray((target as any).enum)) {
+        for (const v of (target as any).enum) types.add(jsValueJsonKind(v))
+      }
+      if (buildAcceptsNull !== false || isNullableSchema(target)) {
+        types.add("null")
+      }
+      return { types, requiredLiterals: new Map() }
+    }
+    const targetSig = getBranchSignature(
+      target,
+      buildAcceptsNull,
+      options,
+      schemaRegistry,
+      nameMap,
+      getDiscriminatorRequiredProperties(schemaRegistry, resolvedName, nameMap),
+      nextVisited
+    )
+    if (buildAcceptsNull !== false && targetSig.types) {
+      targetSig.types.add("null")
+      targetSig.requiredLiterals.clear()
+    }
+    return targetSig
+  }
+
+  const withNull = (
+    types: Set<JsonKind> | undefined
+  ): Set<JsonKind> | undefined => {
+    if (!types) return undefined
+    if (buildAcceptsNull !== false || isNullableSchema(schema)) {
+      types.add("null")
+    }
+    return types
+  }
+
+  if (schema.const !== undefined) {
+    return {
+      types: withNull(new Set([jsValueJsonKind(schema.const)])),
+      requiredLiterals: new Map(),
+    }
+  }
+  if (Array.isArray(schema.enum)) {
+    return {
+      types: withNull(new Set(schema.enum.map(jsValueJsonKind))),
+      requiredLiterals: new Map(),
+    }
+  }
+  if (Array.isArray(schema.allOf)) {
+    const parts = buildAllOfSchemas(schema)
+    const partRequired = new Set([
+      ...getMergedRequiredFromAllOfParts(parts, schemaRegistry),
+      ...(inheritedRequired ?? []),
+    ])
+    let types: Set<JsonKind> | undefined
+    const requiredLiterals = new Map<string, Set<DiscriminatorValue>>()
+    for (const part of parts) {
+      const sig = getBranchSignature(
+        part,
+        part.$ref ? undefined : isNullableSchema(part) ? true : false,
+        options,
+        schemaRegistry,
+        nameMap,
+        partRequired,
+        visited
+      )
+      if (sig.types) {
+        types =
+          types === undefined
+            ? new Set(sig.types)
+            : new Set([...types].filter((k) => sig.types!.has(k)))
+      }
+      for (const [prop, vals] of sig.requiredLiterals) {
+        const existing = requiredLiterals.get(prop)
+        requiredLiterals.set(
+          prop,
+          existing
+            ? new Set([...existing].filter((v) => vals.has(v)))
+            : new Set(vals)
+        )
+      }
+    }
+    const finalTypes = withNull(types)
+    if (!finalTypes || finalTypes.size !== 1 || !finalTypes.has("object")) {
+      requiredLiterals.clear()
+    }
+    return { types: finalTypes, requiredLiterals }
+  }
+  if (Array.isArray(schema.oneOf) || Array.isArray(schema.anyOf)) {
+    const subs = Array.isArray(schema.oneOf) ? schema.oneOf : schema.anyOf
+    let types: Set<JsonKind> | undefined = new Set()
+    for (const sub of subs) {
+      const sig = getBranchSignature(
+        sub,
+        undefined,
+        options,
+        schemaRegistry,
+        nameMap,
+        inheritedRequired,
+        visited
+      )
+      if (!sig.types) {
+        types = undefined
+        break
+      }
+      for (const k of sig.types) types.add(k)
+    }
+    return { types: withNull(types), requiredLiterals: new Map() }
+  }
+  if (schema.type === "object" || isJsonObject(schema.properties)) {
+    const types = withNull(new Set<JsonKind>(["object"]))
+    const requiredLiterals = new Map<string, Set<DiscriminatorValue>>()
+    if (types && types.size === 1 && types.has("object")) {
+      const req = new Set([
+        ...(Array.isArray(schema.required) ? schema.required : []),
+        ...(inheritedRequired ?? []),
+      ])
+      for (const prop of req) {
+        const propSchema = schema.properties?.[prop]
+        if (!propSchema) continue
+        const lits = extractClosedPrimitiveLiterals(
+          propSchema,
+          options,
+          schemaRegistry,
+          nameMap
+        )
+        if (lits) requiredLiterals.set(prop, lits)
+      }
+    }
+    return { types, requiredLiterals }
+  }
+  if (Array.isArray(schema.type)) {
+    const types = new Set<JsonKind>()
+    for (const t of schema.type) {
+      if (t === "integer") types.add("number")
+      else if (
+        t === "null" ||
+        t === "boolean" ||
+        t === "number" ||
+        t === "string" ||
+        t === "array" ||
+        t === "object"
+      ) {
+        types.add(t)
+      } else {
+        return empty()
+      }
+    }
+    return { types: withNull(types), requiredLiterals: new Map() }
+  }
+  switch (schema.type) {
+    case "string":
+      return schema.format === "binary"
+        ? empty()
+        : { types: withNull(new Set(["string"])), requiredLiterals: new Map() }
+    case "number":
+    case "integer":
+      return {
+        types: withNull(new Set(["number"])),
+        requiredLiterals: new Map(),
+      }
+    case "boolean":
+      return {
+        types: withNull(new Set(["boolean"])),
+        requiredLiterals: new Map(),
+      }
+    case "array":
+      return {
+        types: withNull(new Set(["array"])),
+        requiredLiterals: new Map(),
+      }
+    case "null":
+      return { types: new Set(["null"]), requiredLiterals: new Map() }
+    default:
+      return empty()
+  }
+}
+
+function signaturesAreDisjoint(
+  a: BranchSignature,
+  b: BranchSignature
+): boolean {
+  if (a.types && b.types && ![...a.types].some((k) => b.types!.has(k))) {
+    return true
+  }
+  for (const [prop, aVals] of a.requiredLiterals) {
+    const bVals = b.requiredLiterals.get(prop)
+    if (bVals && ![...aVals].some((v) => bVals.has(v))) {
+      return true
+    }
+  }
+  return false
+}
+
+function branchesArePairwiseDisjoint(
+  branches: any[],
+  parts: ZodBuild[],
+  options: SchemaOptions,
+  schemaRegistry?: Record<string, unknown>,
+  nameMap?: Map<string, string>,
+  inheritedRequired?: Set<string>
+): boolean {
+  if (branches.length <= 1) return true
+  const signatures = branches.map((branch, index) =>
+    getBranchSignature(
+      branch,
+      parts[index]?.acceptsNull,
+      options,
+      schemaRegistry,
+      nameMap,
+      inheritedRequired
+    )
+  )
+  for (let i = 0; i < signatures.length; i++) {
+    for (let j = i + 1; j < signatures.length; j++) {
+      if (!signaturesAreDisjoint(signatures[i]!, signatures[j]!)) {
+        return false
+      }
+    }
+  }
+  return true
+}
+
+function exclusiveOneOfAcceptsNull(parts: ZodBuild[]): NullAcceptance {
+  let trueCount = 0
+  let unknownCount = 0
+  for (const part of parts) {
+    if (part.acceptsNull === true) trueCount++
+    else if (part.acceptsNull === undefined) unknownCount++
+  }
+  if (trueCount >= 2) return false
+  if (trueCount === 1 && unknownCount === 0) return true
+  if (trueCount === 0 && unknownCount === 0) return false
+  return undefined
+}
+
+function buildExclusiveOneOfExpr(parts: ZodBuild[]): ZodBuild {
+  if (parts.length === 0) return ZOD_UNKNOWN
+  if (parts.length === 1) return parts[0] ?? ZOD_UNKNOWN
+  return zodBuild(
+    `((branches) => { const union = z.union(branches); return z.custom<z.input<typeof union>>().superRefine((value, ctx) => { if (branches.filter((branch) => branch.safeParse(value).success).length > 1) { ctx.addIssue({ code: "custom", message: "Value must match exactly one schema in oneOf" }); } }).pipe(union); })([${parts.map((part) => part.code).join(", ")}] as const)`,
+    exclusiveOneOfAcceptsNull(parts)
   )
 }
 
@@ -916,24 +1247,25 @@ function buildOneOf(
       )
     : { schemas: schema.oneOf, hasUnmapped: false }
 
-  let resultBuild: ZodBuild
-  if (discriminator) {
-    const unionParts = mappedBranches.map((part: any) =>
-      getZodExprFromSchema(
-        part,
-        options,
-        nameMap,
-        schemaRegistry,
-        currentSchemaName,
-        undefined,
-        combinedRequired
-      )
+  const unionParts = mappedBranches.map((part: any) =>
+    getZodExprFromSchema(
+      part,
+      options,
+      nameMap,
+      schemaRegistry,
+      currentSchemaName,
+      undefined,
+      combinedRequired
     )
-    if (unionParts.length === 0) {
-      resultBuild = ZOD_UNKNOWN
-    } else if (unionParts.length === 1) {
-      resultBuild = unionParts[0] ?? ZOD_UNKNOWN
-    } else if (
+  )
+
+  let resultBuild: ZodBuild
+  if (unionParts.length === 0) {
+    resultBuild = ZOD_UNKNOWN
+  } else if (unionParts.length === 1) {
+    resultBuild = unionParts[0] ?? ZOD_UNKNOWN
+  } else if (discriminator) {
+    if (
       hasUnmapped ||
       !unionParts.every((part: ZodBuild) => part.mergeableObject)
     ) {
@@ -944,15 +1276,19 @@ function buildOneOf(
         false
       )
     }
-  } else {
-    resultBuild = buildZodUnion(
+  } else if (
+    branchesArePairwiseDisjoint(
       mappedBranches,
+      unionParts,
       options,
-      nameMap,
       schemaRegistry,
-      currentSchemaName,
+      nameMap,
       combinedRequired
     )
+  ) {
+    resultBuild = unionExprs(unionParts)
+  } else {
+    resultBuild = buildExclusiveOneOfExpr(unionParts)
   }
 
   if (hasSiblingObject) {
@@ -2053,12 +2389,28 @@ function oneOfRejectsValue(
   ) {
     return true
   }
-  return (
-    mappedBranches.length > 0 &&
+  if (mappedBranches.length === 0) return false
+  if (
     mappedBranches.every((option: unknown) =>
       rejectsValue(option, value, context, combinedRequired)
     )
-  )
+  ) {
+    return true
+  }
+  // If 2+ oneOf branches definitely match `value`, exclusive oneOf rejects it.
+  if (!discriminator) {
+    let definiteMatches = 0
+    for (const option of mappedBranches) {
+      if (
+        !rejectsValue(option, value, context, combinedRequired) &&
+        definitelyMatchesNot(option, value, context)
+      ) {
+        definiteMatches++
+        if (definiteMatches >= 2) return true
+      }
+    }
+  }
+  return false
 }
 
 /** `rejectsValue` for a component, which is built by `generateZodSchema`. */
