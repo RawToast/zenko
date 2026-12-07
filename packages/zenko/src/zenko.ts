@@ -200,6 +200,8 @@ export function generateWithMetadata(
     mergeableObjects: new Set(),
     nullableSchemas: new Set(),
     schemaNullAcceptance: new Map(),
+    appliedDefaults: new WeakMap(),
+    mergedAllOfs: new WeakMap(),
   }
 
   spec = inlineResponseRefs(normalizeSpecForSchemaVersion(spec, schemaVersion))

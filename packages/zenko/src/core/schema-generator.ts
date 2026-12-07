@@ -20,6 +20,10 @@ export type SchemaOptions = {
   nullableSchemas?: Set<string>
   /** Known null acceptance for named validators already emitted. */
   schemaNullAcceptance?: Map<string, boolean>
+  /** Whether each property schema emitted so far got its `.default(...)`. */
+  appliedDefaults?: WeakMap<object, boolean>
+  /** Whether each allOf emitted so far was merged (true) or intersected. */
+  mergedAllOfs?: WeakMap<object, boolean>
 }
 
 // Unresolved references and validators selected at runtime have unknown acceptance.
@@ -371,6 +375,8 @@ function buildAllOf(
   const ownNullable = isNullableSchema(schema)
 
   const [first, ...rest] = expressions
+  const merges = expressions.every((part) => part.mergeableObject)
+  options.mergedAllOfs?.set(schema, rest.length === 0 || merges)
   if (!first) return zodBuild("z.object({})", false, true)
   if (rest.length === 0) {
     return ownNullable && mayBeNullable(parts[0], schemaRegistry)
@@ -378,7 +384,7 @@ function buildAllOf(
       : first
   }
 
-  if (!expressions.every((part) => part.mergeableObject)) {
+  if (!merges) {
     return zodBuild(
       first.code + rest.map((part) => `.and(${part.code})`).join(""),
       intersectionAcceptsNull(expressions.map((part) => part.acceptsNull))
@@ -1270,6 +1276,7 @@ function applyDefaultModifier(
     schema.default === null
       ? !acceptsNull
       : rejectsValue(schema, schema.default, context)
+  context.options.appliedDefaults?.set(schema, !rejected)
   if (rejected) return zodType
 
   return `${zodType}.default(${JSON.stringify(schema.default)})`
@@ -1425,10 +1432,12 @@ function namedRejectsValue(
 }
 
 /**
- * Object parts of an allOf are merged, so the last part that declares a
- * property decides it. Inline parts share the merged required list, while a
- * referenced part keeps its own. Answers false unless every part is a plain
- * object.
+ * An allOf the generator merged lets the last part that declares a property
+ * decide it, while an intersection checks every part on its own. Inline
+ * parts share the merged required list, and a referenced part keeps its own.
+ * Whatever a merge rejects, an intersection rejects too, so an allOf with no
+ * recorded build is checked as a merge. Answers false unless every part is a
+ * plain object.
  */
 function allOfRejectsValue(
   schema: any,
@@ -1440,11 +1449,13 @@ function allOfRejectsValue(
   if (!isJsonObject(value)) {
     return parts.some((part) => rejectsValue(part, value, context))
   }
-
-  const merged = getMergedRequiredFromAllOfParts(parts, context.schemaRegistry)
-  for (const key of extraRequired) merged.add(key)
-  const properties: Record<string, unknown> = {}
-  const required = new Set<string>()
+  const mergedRequired = getMergedRequiredFromAllOfParts(
+    parts,
+    context.schemaRegistry
+  )
+  for (const key of extraRequired) mergedRequired.add(key)
+  const objects: { properties: Record<string, any>; required: Set<string> }[] =
+    []
   for (const part of parts) {
     const source = resolveRefSchema(part, context.schemaRegistry)
     const plainObject =
@@ -1454,12 +1465,25 @@ function allOfRejectsValue(
         (key) => source[key] !== undefined
       )
     if (!plainObject) return false
-    const partRequired = part.$ref
-      ? namedRequired(extractRefName(part.$ref), source, context)
-      : merged
-    for (const [key, propSchema] of Object.entries(source.properties ?? {})) {
+    objects.push({
+      properties: source.properties ?? {},
+      required: part.$ref
+        ? namedRequired(extractRefName(part.$ref), source, context)
+        : mergedRequired,
+    })
+  }
+  if (context.options.mergedAllOfs?.get(schema) === false) {
+    return objects.some((part) =>
+      objectRejectsValue(part.properties, part.required, value, context)
+    )
+  }
+
+  const properties: Record<string, unknown> = {}
+  const required = new Set<string>()
+  for (const part of objects) {
+    for (const [key, propSchema] of Object.entries(part.properties)) {
       properties[key] = propSchema
-      if (partRequired.has(key)) required.add(key)
+      if (part.required.has(key)) required.add(key)
       else required.delete(key)
     }
   }
@@ -1498,15 +1522,9 @@ function objectRejectsValue(
     }
     if (required.has(key)) return true
     // An applied property default makes the key required in the output type.
-    const inner = propSchema?.default
-    if (inner === undefined) return false
-    if (inner !== null) return !rejectsValue(propSchema, inner, context)
-    if (nullish) return true
-    const { options, nameMap, schemaRegistry } = context
-    return (
-      getZodExprFromSchema(propSchema, options, nameMap, schemaRegistry)
-        .acceptsNull === true
-    )
+    // A child not emitted yet sits behind `z.lazy`, which TypeScript does not
+    // check.
+    return context.options.appliedDefaults?.get(propSchema) === true
   })
 }
 

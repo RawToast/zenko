@@ -845,6 +845,72 @@ describe("inline specs", () => {
     })
   })
 
+  test("defaults in recursive schemas follow the emitted validators", async () => {
+    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+    const file = generateInline(
+      "recursive-defaults",
+      {
+        Node: {
+          type: "object",
+          properties: {
+            child: {
+              anyOf: [
+                { type: "null" },
+                {
+                  type: "object",
+                  properties: { parent: { ...ref("Node"), default: {} } },
+                },
+              ],
+              default: null,
+            },
+          },
+        },
+        Other: {
+          anyOf: [
+            { type: "null" },
+            { type: "object", properties: { item: ref("Item") } },
+          ],
+        },
+        Item: {
+          type: "object",
+          properties: { child: { ...ref("Other"), default: null } },
+        },
+        Holder: {
+          type: "object",
+          properties: { item: { ...ref("Item"), default: {} } },
+        },
+        Required: {
+          type: "object",
+          required: ["x"],
+          properties: { x: { type: "string" } },
+        },
+        Linked: {
+          type: "object",
+          properties: { x: { type: "string" }, box: ref("Box") },
+        },
+        Box: {
+          type: "object",
+          properties: {
+            item: { allOf: [ref("Required"), ref("Linked")], default: {} },
+          },
+        },
+      },
+      "3.1.0"
+    )
+    expectTypecheck(file)
+    const { Node, Item, Holder, Box } = await load(file)
+    expect(Node?.safeParse({})).toEqual({
+      success: true,
+      data: { child: null },
+    })
+    // Item is emitted before Other, so its null default is not applied.
+    expect(Item?.safeParse({})).toEqual({ success: true, data: {} })
+    expect(Holder?.safeParse({})).toEqual({ success: true, data: { item: {} } })
+    // Linked refers back to Box, so the allOf is an intersection and `x`
+    // stays required.
+    expect(Box?.safeParse({})).toEqual({ success: true, data: {} })
+  })
+
   test("Swagger 2 x-nullable accepts null", async () => {
     const file = path.join(tempDir, "swagger-x-nullable.ts")
     const swagger = {
