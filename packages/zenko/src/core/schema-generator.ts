@@ -1286,15 +1286,20 @@ type DefaultContext = {
  * Whether the validator generated for an inline `schema` certainly rejects
  * `value`. Follows the generator's keyword precedence and answers false
  * when unsure, so a default is only dropped when it would fail.
+ * `extraRequired` holds names a discriminator requires of this schema and
+ * its union options.
  */
 function rejectsValue(
   schema: any,
   value: unknown,
-  context: DefaultContext
+  context: DefaultContext,
+  extraRequired: Iterable<string> = []
 ): boolean {
   if (!isJsonObject(schema)) return false
   if (value === null && isNullableSchema(schema)) return false
   const rejects = (part: unknown) => rejectsValue(part, value, context)
+  const rejectsOption = (option: unknown) =>
+    rejectsValue(option, value, context, extraRequired)
 
   if (typeof schema.$ref === "string") {
     const refName = extractRefName(schema.$ref)
@@ -1314,7 +1319,7 @@ function rejectsValue(
     return hasMeaningfulSchemaKeys(baseSchema) && rejects(baseSchema)
   }
   if (Array.isArray(schema.allOf))
-    return allOfRejectsValue(schema, value, context)
+    return allOfRejectsValue(schema, value, context, extraRequired)
   if (Array.isArray(schema.oneOf)) {
     const discriminator = schema.discriminator?.propertyName
     const options = discriminator
@@ -1325,13 +1330,13 @@ function rejectsValue(
           context.schemaRegistry
         ).schemas
       : schema.oneOf
-    return options.every(rejects)
+    return options.every(rejectsOption)
   }
-  if (Array.isArray(schema.anyOf)) return schema.anyOf.every(rejects)
+  if (Array.isArray(schema.anyOf)) return schema.anyOf.every(rejectsOption)
   if (schema.type === "object" || schema.properties) {
     return objectRejectsValue(
       schema.properties ?? {},
-      new Set(schema.required ?? []),
+      new Set([...(schema.required ?? []), ...extraRequired]),
       value,
       context
     )
@@ -1407,7 +1412,16 @@ function namedRejectsValue(
     )
   }
   if (schema.type === "array") return arrayRejectsValue(schema, value, context)
-  return rejectsValue(schema, value, context)
+  return rejectsValue(
+    schema,
+    value,
+    context,
+    getDiscriminatorRequiredProperties(
+      context.schemaRegistry,
+      name,
+      context.nameMap
+    )
+  )
 }
 
 /**

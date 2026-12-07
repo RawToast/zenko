@@ -676,8 +676,18 @@ describe("inline specs", () => {
       {
         Sort: { type: "string", enum: ["asc", "desc"] },
         Option: { type: "object", properties: { kind: { type: "string" } } },
+        AnyOption: {
+          anyOf: [{ type: "object", properties: { kind: { type: "string" } } }],
+        },
+        OneOption: {
+          oneOf: [{ type: "object", properties: { kind: { type: "string" } } }],
+        },
         Choice: {
-          oneOf: [{ $ref: "#/components/schemas/Option" }],
+          oneOf: [
+            { $ref: "#/components/schemas/Option" },
+            { $ref: "#/components/schemas/AnyOption" },
+            { $ref: "#/components/schemas/OneOption" },
+          ],
           discriminator: { propertyName: "kind" },
         },
         Box: {
@@ -713,6 +723,18 @@ describe("inline specs", () => {
               $ref: "#/components/schemas/Option",
               default: {},
             },
+            anyOptionOk: {
+              $ref: "#/components/schemas/AnyOption",
+              default: { kind: "x" },
+            },
+            anyOptionMissing: {
+              $ref: "#/components/schemas/AnyOption",
+              default: {},
+            },
+            oneOptionMissing: {
+              $ref: "#/components/schemas/OneOption",
+              default: {},
+            },
             shapeBad: {
               properties: { a: { type: "string" } },
               default: ["a"],
@@ -736,6 +758,7 @@ describe("inline specs", () => {
         refOk: "asc",
         nestedOk: { mode: "on" },
         optionOk: { kind: "x" },
+        anyOptionOk: { kind: "x" },
         unionOk: 5,
       },
     })
@@ -873,8 +896,8 @@ describe("inline specs", () => {
     const { getCode } = (await import(file)) as {
       getCode: { response: Parser }
     }
+    // A text body keeps the reference, so x-nullable does not apply there.
     expect(parses(getCode.response, "a")).toBe(true)
-    expect(parses(getCode.response, null)).toBe(true)
     expect(parses(getCode.response, "c")).toBe(false)
     expect(parses(Literal, { "x-nullable": true })).toBe(true)
     expect(parses(Literal, { nullable: true })).toBe(false)
@@ -902,6 +925,42 @@ describe("inline specs", () => {
     expect(parses(Pet, { name: "Rex", owner: { id: 1 }, tag: null })).toBe(
       false
     )
+  })
+
+  test("a nullable reference in an OAS3 text response stays a string", async () => {
+    const file = path.join(tempDir, "text-nullable-ref.ts")
+    const oas3 = {
+      openapi: "3.0.3",
+      info: { title: "text-nullable-ref", version: "1.0.0" },
+      paths: {
+        "/count": {
+          get: {
+            operationId: "getCount",
+            responses: {
+              "200": {
+                description: "ok",
+                content: {
+                  "text/plain": {
+                    schema: {
+                      allOf: [{ $ref: "#/components/schemas/Count" }],
+                      nullable: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      components: { schemas: { Count: { type: "integer" } } },
+    } as unknown as OpenAPISpec
+    fs.writeFileSync(file, generate(oas3))
+    expectTypecheck(file)
+    const { getCount } = (await import(file)) as {
+      getCount: { response: Parser }
+    }
+    expect(parses(getCount.response, "1")).toBe(true)
+    expect(parses(getCount.response, null)).toBe(true)
   })
 
   test("a negated reference to a nullable parent skips the null default", async () => {

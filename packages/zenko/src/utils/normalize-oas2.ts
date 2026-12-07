@@ -1,4 +1,5 @@
 import type { OpenAPISpec, SchemaVersion } from "../zenko"
+import { isTextContentType } from "./schema-utils"
 
 const DEFAULT_MEDIA_TYPE = "application/json"
 const DEFINITIONS_REF_PREFIX = "#/definitions/"
@@ -221,11 +222,23 @@ function normalizeOperation(
         continue
       }
       response.content = {
-        [mediaType]: { schema: response.schema },
+        [mediaType]: { schema: textBodySchema(mediaType, response.schema) },
       }
       delete response.schema
     }
   }
+}
+
+/**
+ * A text body keeps a `$ref` as written, but a nullable reference becomes an
+ * `allOf` wrapper that text normalization turns into a string. Ignore
+ * `x-nullable` there so the referenced schema still applies.
+ */
+function textBodySchema(mediaType: string, schema: unknown): unknown {
+  if (!isTextContentType(mediaType) || !isPlainObject(schema)) return schema
+  if (typeof schema.$ref !== "string") return schema
+  const { "x-nullable": _, ...rest } = schema
+  return rest
 }
 
 function mergeOas2Parameters(
