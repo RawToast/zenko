@@ -349,8 +349,8 @@ describe("collectInlineTypes", () => {
       const result = collectInlineResponseTypes(operations, spec)
 
       expect(result.size).toBe(1)
-      expect(result.has("TestOperationResponse")).toBe(true)
-      expect(result.get("TestOperationResponse")).toEqual({
+      expect(result.has("TestOperationResponse200")).toBe(true)
+      expect(result.get("TestOperationResponse200")).toEqual({
         type: "object",
         properties: {
           id: { type: "string" },
@@ -392,7 +392,7 @@ describe("collectInlineTypes", () => {
       const result = collectInlineResponseTypes(operations, spec)
 
       expect(result.size).toBe(1)
-      expect(result.has("TestOperationResponse")).toBe(true)
+      expect(result.has("TestOperationResponse200")).toBe(true)
     })
 
     test("should collect response schemas with oneOf", () => {
@@ -424,7 +424,7 @@ describe("collectInlineTypes", () => {
       const result = collectInlineResponseTypes(operations, spec)
 
       expect(result.size).toBe(1)
-      expect(result.has("TestOperationResponse")).toBe(true)
+      expect(result.has("TestOperationResponse200")).toBe(true)
     })
 
     test("should collect response schemas with anyOf", () => {
@@ -456,7 +456,7 @@ describe("collectInlineTypes", () => {
       const result = collectInlineResponseTypes(operations, spec)
 
       expect(result.size).toBe(1)
-      expect(result.has("TestOperationResponse")).toBe(true)
+      expect(result.has("TestOperationResponse200")).toBe(true)
     })
 
     test("should not collect simple $ref response schemas", () => {
@@ -551,11 +551,14 @@ describe("collectInlineTypes", () => {
 
       const result = collectInlineResponseTypes(operations, spec)
 
-      expect(result.size).toBe(1)
-      expect(result.has("TestOperationResponse")).toBe(true)
-      // Should collect both 200 and 201 responses with the same type name
-      // The last one processed (201) should win
-      expect(result.get("TestOperationResponse")).toEqual({
+      expect(result.size).toBe(2)
+      expect(result.get("TestOperationResponse200")).toEqual({
+        type: "object",
+        properties: {
+          success: { type: "boolean" },
+        },
+      })
+      expect(result.get("TestOperationResponse201")).toEqual({
         type: "object",
         properties: {
           id: { type: "string" },
@@ -589,7 +592,7 @@ describe("collectInlineTypes", () => {
       const result = collectInlineResponseTypes(operations, spec)
 
       expect(result.size).toBe(1)
-      expect(result.get("TestOperationResponse")).toEqual({ type: "string" })
+      expect(result.get("TestOperationResponse200")).toEqual({ type: "string" })
     })
 
     test("should not collect response schemas without content", () => {
@@ -641,7 +644,7 @@ describe("collectInlineTypes", () => {
       const result = collectInlineResponseTypes(operations, spec)
 
       expect(result.size).toBe(1)
-      expect(result.has("TestOperationResponse")).toBe(true)
+      expect(result.has("TestOperationResponse200")).toBe(true)
     })
 
     test("should handle hyphenated operation IDs", () => {
@@ -680,7 +683,7 @@ describe("collectInlineTypes", () => {
       const result = collectInlineResponseTypes(operations, spec)
 
       expect(result.size).toBe(1)
-      expect(result.has("TestOperationWithHyphensResponse")).toBe(true)
+      expect(result.has("TestOperationWithHyphensResponse200")).toBe(true)
     })
 
     test("should handle empty operations array", () => {
@@ -767,7 +770,7 @@ describe("collectInlineTypes", () => {
       expect(requestTypes.has("TestOperationRequest")).toBe(true)
 
       expect(responseTypes.size).toBe(1)
-      expect(responseTypes.has("TestOperationResponse")).toBe(true)
+      expect(responseTypes.has("TestOperationResponse200")).toBe(true)
     })
 
     test("should handle mixed paths and webhooks", () => {

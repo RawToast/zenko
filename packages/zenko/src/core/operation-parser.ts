@@ -325,12 +325,6 @@ function getResponseTypes(
     }
   }
 
-  const successResponse = selectSuccessResponse(
-    successCodes,
-    operationId,
-    nameMap,
-    names
-  )
   const inlineErrorTypes: Record<string, unknown> = {}
   const errorTypes = errorEntries.map(({ code, schema }) => {
     const referencedType = resolveResponseType(schema, nameMap)
@@ -366,7 +360,7 @@ function getResponseTypes(
   const errorStatusKeys = buildErrorStatusKeys(errorEntries)
 
   return {
-    successResponse,
+    successResponse: selectSuccessResponse(successResponses),
     errors,
     successResponses,
     errorResponses,
@@ -398,37 +392,23 @@ function buildSuccessResponsesMap(
   for (const [code, schema] of successCodes) {
     map[code] =
       resolveResponseType(schema, nameMap) ??
-      names.inline(operationId, `Status${code}`)
+      names.inline(operationId, `Response${code}`)
   }
   return map
 }
 
 function selectSuccessResponse(
-  responses: Map<string, any>,
-  operationId: string,
-  nameMap: Map<string, string> | undefined,
-  names: GeneratedNames
+  responses: OperationResponseMap | undefined
 ): string | undefined {
-  if (responses.size === 0) return undefined
+  if (!responses) return undefined
 
   const preferredOrder = ["200", "201", "204"]
   for (const code of preferredOrder) {
-    const schema = responses.get(code)
-    if (schema) {
-      return (
-        resolveResponseType(schema, nameMap) ??
-        names.inline(operationId, "Response")
-      )
-    }
+    const typeName = responses[code]
+    if (typeName !== undefined) return typeName
   }
 
-  const [, firstSchema] = responses.entries().next().value ?? []
-  if (!firstSchema) return undefined
-
-  return (
-    resolveResponseType(firstSchema, nameMap) ??
-    names.inline(operationId, "Response")
-  )
+  return Object.values(responses)[0]
 }
 
 function resolveResponseType(
@@ -441,12 +421,6 @@ function resolveResponseType(
   if (schema.$ref) {
     const refName = extractRefName(schema.$ref)
     return nameMap?.get(refName) || refName
-  }
-  if (schema.type === "array" && schema.items?.$ref) {
-    const itemRef = extractRefName(schema.items.$ref)
-    const sanitizedItemRef = nameMap?.get(itemRef) || itemRef
-    const arrayType = `z.array(${sanitizedItemRef})`
-    return schema.nullable === true ? `${arrayType}.nullable()` : arrayType
   }
   return undefined
 }
