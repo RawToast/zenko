@@ -34,6 +34,8 @@ export type Operation = {
   method: RequestMethod
   pathParams: PathParam[]
   queryParams: QueryParam[]
+  /** A body is declared, even when no supported request schema is available. */
+  hasRequestBody?: boolean
   requestType?: string
   responseType?: string
   /** Per-status success response types (2xx, 204, 3xx with empty body). */

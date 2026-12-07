@@ -17,10 +17,29 @@ test("bodyless Treaty operations accept no argument and reject bodies (#101)", (
     "trace",
   ]
   const responses = { "204": { description: "No content" } }
+  const untypedBodies = {
+    sendText: { content: { "text/plain": { schema: { type: "string" } } } },
+    sendBinary: {
+      content: {
+        "application/octet-stream": {
+          schema: { type: "string", format: "binary" },
+        },
+      },
+    },
+    sendUnspecified: { content: { "application/json": {} } },
+    sendMultipart: { content: { "multipart/form-data": {} } },
+    sendReferenced: { $ref: "#/components/requestBodies/Text" },
+  }
   const spec: OpenAPISpec = {
     openapi: "3.0.3",
     info: { title: "Bodyless operations", version: "1" },
     paths: {
+      ...Object.fromEntries(
+        Object.entries(untypedBodies).map(([operationId, requestBody]) => [
+          `/${operationId}`,
+          { post: { operationId, requestBody, responses } },
+        ])
+      ),
       "/ping": Object.fromEntries(
         methods.map((method) => [
           method,
@@ -60,6 +79,7 @@ test("bodyless Treaty operations accept no argument and reject bodies (#101)", (
         },
       },
     },
+    components: { requestBodies: { Text: untypedBodies.sendText } },
   }
   const tempDir = fs.mkdtempSync(path.join(import.meta.dir, ".treaty-request-"))
   try {
@@ -71,7 +91,7 @@ test("bodyless Treaty operations accept no argument and reject bodies (#101)", (
 import { createTreatyClient } from "../../treaty"
 const client = createTreatyClient({
   baseUrl: "https://api.test.com",
-  operations: { ${methods.map((method) => `${method}Ping`).join(", ")}, deleteBooking, createBooking },
+  operations: { ${methods.map((method) => `${method}Ping`).join(", ")}, ${Object.keys(untypedBodies).join(", ")}, deleteBooking, createBooking },
   operationMetadata,
 })
 ${methods
@@ -86,6 +106,16 @@ client.${method}Ping({ body: { name: "cat" } })
 client.${method}Ping({ body: new FormData() })
 // @ts-expect-error No request body is defined, including binary bodies.
 client.${method}Ping({ body: new Blob() })
+`
+  )
+  .join("\n")}
+${Object.keys(untypedBodies)
+  .map(
+    (operationId) => `
+client.${operationId}({ body: "text" })
+client.${operationId}({ body: { arbitrary: "json" } })
+client.${operationId}({ body: new FormData() })
+client.${operationId}({ body: new Blob() })
 `
   )
   .join("\n")}

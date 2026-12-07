@@ -51,6 +51,7 @@ export type OpenAPISpec = {
   components?: {
     schemas?: Record<string, unknown>
     parameters?: Record<string, unknown>
+    requestBodies?: Record<string, unknown>
     responses?: Record<string, unknown>
     securitySchemes?: Record<string, unknown>
   }
@@ -826,7 +827,10 @@ function generateOperationTypes(
         ? `typeof headers.${camelCaseOperationId}`
         : `(typeof headers)[${formatPropertyName(camelCaseOperationId)}]`
       : "undefined"
-    const requestType = wrapTypeReference(op.requestType)
+    const requestType =
+      !op.requestType && op.hasRequestBody
+        ? "unknown"
+        : wrapTypeReference(op.requestType)
     const responseType = wrapTypeReference(op.responseType)
     const errorsType = buildOperationErrorsType(op.errors)
 
