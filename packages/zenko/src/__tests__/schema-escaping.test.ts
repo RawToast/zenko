@@ -722,6 +722,82 @@ describe("inline specs", () => {
     })
   })
 
+  test("defaults the emitted validator accepts are kept", async () => {
+    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+    const kind = (value?: string) => ({
+      type: "object",
+      required: ["kind"],
+      properties: { kind: value ? { const: value } : { type: "string" } },
+    })
+    const pet = {
+      oneOf: [ref("Cat"), ref("Dog")],
+      discriminator: {
+        propertyName: "kind",
+        mapping: { kitten: "#/components/schemas/Cat" },
+      },
+    }
+    const file = generateInline(
+      "accepted-defaults",
+      {
+        Cat: kind("cat"),
+        Dog: kind("dog"),
+        Count: { type: "integer", enum: [1, 2] },
+        Pinned: { enum: ["a", "b"], const: "a" },
+        Box: {
+          type: "object",
+          properties: {
+            mapped: { ...pet, default: { kind: "kitten" } },
+            unmapped: { ...pet, default: { kind: "lion" } },
+            openLegacy: { allOf: [ref("Count")], default: "1" },
+            openUnknown: { allOf: [ref("Count")], default: "Unknown:3" },
+            openBad: { allOf: [ref("Count")], default: true },
+            namedEnum: { allOf: [ref("Pinned")], default: "b" },
+            anyOfWins: {
+              type: "string",
+              anyOf: [{ type: "integer" }],
+              default: 1,
+            },
+            overridden: {
+              allOf: [
+                { type: "object", properties: { x: { default: "a" } } },
+                { type: "object", properties: { x: { type: "string" } } },
+              ],
+              default: {},
+            },
+            requiredByPart: {
+              allOf: [
+                { type: "object", properties: { key: { type: "string" } } },
+                { type: "object", required: ["key"] },
+              ],
+              default: {},
+            },
+            skippedChild: {
+              type: "object",
+              properties: { inner: { type: "string", default: null } },
+              default: {},
+            },
+          },
+        },
+      },
+      "3.1.0",
+      { openEnums: ["Count"] }
+    )
+    expectTypecheck(file)
+    const { Box } = await load(file)
+    expect(Box?.safeParse({})).toEqual({
+      success: true,
+      data: {
+        mapped: { kind: "kitten" },
+        openLegacy: "1",
+        openUnknown: "Unknown:3",
+        namedEnum: "b",
+        anyOfWins: 1,
+        overridden: {},
+        skippedChild: {},
+      },
+    })
+  })
+
   test("Swagger 2 x-nullable accepts null", async () => {
     const file = path.join(tempDir, "swagger-x-nullable.ts")
     const swagger = {
@@ -730,6 +806,8 @@ describe("inline specs", () => {
       paths: {},
       definitions: {
         Owner: { type: "object", properties: { id: { type: "integer" } } },
+        Code: { type: "string", enum: ["a", "b"] },
+        Literal: { enum: [{ "x-nullable": true }] },
         Pet: {
           type: "object",
           required: ["name", "owner", "tag"],
@@ -737,13 +815,42 @@ describe("inline specs", () => {
             name: { type: "string", "x-nullable": true },
             owner: { $ref: "#/definitions/Owner", "x-nullable": true },
             tag: { type: "string", "x-nullable": false },
+            code: {
+              $ref: "#/definitions/Code",
+              "x-nullable": true,
+              default: "a",
+            },
+            "x-nullable": { type: "boolean" },
+            flags: {
+              type: "object",
+              properties: { "x-nullable": { type: "boolean" } },
+              default: { "x-nullable": true },
+            },
           },
         },
       },
     } as unknown as OpenAPISpec
     fs.writeFileSync(file, generate(swagger))
     expectTypecheck(file)
-    const { Pet } = await load(file)
+    const { Pet, Literal } = await load(file)
+    expect(parses(Literal, { "x-nullable": true })).toBe(true)
+    expect(parses(Literal, { nullable: true })).toBe(false)
+    expect(
+      Pet?.safeParse({ name: null, owner: null, tag: "a", "x-nullable": true })
+    ).toEqual({
+      success: true,
+      data: {
+        name: null,
+        owner: null,
+        tag: "a",
+        code: "a",
+        "x-nullable": true,
+        flags: { "x-nullable": true },
+      },
+    })
+    expect(parses(Pet, { name: "a", owner: null, tag: "a", code: null })).toBe(
+      true
+    )
     expect(parses(Pet, { name: null, owner: null, tag: "a" })).toBe(true)
     expect(parses(Pet, { name: "Rex", owner: { id: 1 }, tag: "a" })).toBe(true)
     expect(parses(Pet, { name: "Rex", owner: { id: "1" }, tag: "a" })).toBe(

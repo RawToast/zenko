@@ -330,16 +330,35 @@ function formDataToSchema(formParams: JsonObject[]): JsonObject {
   }
 }
 
-/** Rewrite `#/definitions/` refs and the `x-nullable` extension for OAS3. */
-function rewriteOas2Keywords(value: unknown): unknown {
+/** Keys whose values are data, not schemas. */
+const LITERAL_KEYS = new Set(["default", "enum", "example", "examples"])
+/** Keys whose values map names, such as property names, to objects. */
+const NAME_MAP_KEYS = new Set([
+  "properties",
+  "patternProperties",
+  "definitions",
+  "schemas",
+  "parameters",
+  "responses",
+  "headers",
+  "paths",
+])
+
+/**
+ * Rewrite `#/definitions/` refs and the `x-nullable` extension for OAS3.
+ * `keysAreNames` marks an object whose keys are names, not keywords.
+ */
+function rewriteOas2Keywords(value: unknown, keysAreNames = false): unknown {
   if (Array.isArray(value)) {
-    return value.map(rewriteOas2Keywords)
+    return value.map((item) => rewriteOas2Keywords(item))
   }
   if (!isPlainObject(value)) return value
 
   const result: JsonObject = {}
   for (const [key, nested] of Object.entries(value)) {
-    if (
+    if (!keysAreNames && LITERAL_KEYS.has(key)) {
+      result[key] = nested
+    } else if (
       key === "$ref" &&
       typeof nested === "string" &&
       nested.startsWith(DEFINITIONS_REF_PREFIX)
@@ -348,16 +367,23 @@ function rewriteOas2Keywords(value: unknown): unknown {
         COMPONENTS_SCHEMAS_REF_PREFIX +
         nested.slice(DEFINITIONS_REF_PREFIX.length)
     } else {
-      result[key] = rewriteOas2Keywords(nested)
+      result[key] = rewriteOas2Keywords(
+        nested,
+        !keysAreNames && NAME_MAP_KEYS.has(key)
+      )
     }
   }
-  if (result["x-nullable"] !== true) return result
+  if (keysAreNames || result["x-nullable"] !== true) return result
 
   const { "x-nullable": _, ...schema } = result
-  // OAS3 ignores `nullable` next to `$ref`, so wrap the reference.
-  return typeof schema.$ref === "string"
-    ? { allOf: [{ $ref: schema.$ref }], nullable: true }
-    : { ...schema, nullable: true }
+  if (typeof schema.$ref !== "string") return { ...schema, nullable: true }
+  // OAS3 ignores `nullable` next to `$ref`, so wrap the reference. Zenko
+  // also reads `default` next to `$ref`.
+  return {
+    allOf: [{ $ref: schema.$ref }],
+    nullable: true,
+    ...(schema.default !== undefined ? { default: schema.default } : {}),
+  }
 }
 
 function pickMediaType(types: string[]): string {
