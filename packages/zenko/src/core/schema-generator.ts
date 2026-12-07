@@ -20,6 +20,36 @@ export type SchemaOptions = {
   nullableSchemas?: Set<string>
   /** Known null acceptance for named validators already emitted. */
   schemaNullAcceptance?: Map<string, boolean>
+  /** Whether each property schema emitted so far got its `.default(...)`. */
+  appliedDefaults?: BuildRecord
+  /** Whether each allOf emitted so far was merged (true) or intersected. */
+  mergedAllOfs?: BuildRecord
+}
+
+/**
+ * Decisions made while emitting a schema object, keyed by the component
+ * being emitted, since one object can be shared and built differently.
+ */
+export type BuildRecord = WeakMap<object, Map<string, boolean>>
+
+function recordBuild(
+  record: BuildRecord | undefined,
+  schema: object,
+  component: string | undefined,
+  decision: boolean
+): void {
+  if (!record) return
+  const byComponent = record.get(schema) ?? new Map<string, boolean>()
+  byComponent.set(component ?? "", decision)
+  record.set(schema, byComponent)
+}
+
+function readBuild(
+  record: BuildRecord | undefined,
+  schema: object,
+  component: string | undefined
+): boolean | undefined {
+  return record?.get(schema)?.get(component ?? "")
 }
 
 // Unresolved references and validators selected at runtime have unknown acceptance.
@@ -70,6 +100,22 @@ export function isOpenEnum(
   return false
 }
 
+/** Whether `generateZodSchema` emits the named schema as an open enum. */
+function opensEnum(
+  name: string,
+  schema: any,
+  options: SchemaOptions
+): schema is { enum: unknown[] } {
+  if (!Array.isArray(schema?.enum) || !isOpenEnum(name, options.openEnums)) {
+    return false
+  }
+  // An enum whose only member is null stays closed.
+  return (
+    schema.enum.length === 0 ||
+    schema.enum.some((value: unknown) => value !== null)
+  )
+}
+
 /**
  * Applies the appropriate optional modifier to a Zod type based on the optionalType option.
  */
@@ -103,17 +149,9 @@ export function generateZodSchema(
   if (generatedTypes.has(name)) return ""
   generatedTypes.add(name)
 
-  const enumValues: unknown[] | undefined = Array.isArray(schema.enum)
-    ? schema.enum
-    : undefined
-  const knownValues = enumValues?.filter((value) => value !== null)
-  // An enum whose only member is null stays closed.
-  if (
-    enumValues &&
-    knownValues &&
-    (knownValues.length > 0 || enumValues.length === 0) &&
-    isOpenEnum(name, options.openEnums)
-  ) {
+  if (opensEnum(name, schema, options)) {
+    const enumValues: unknown[] = schema.enum
+    const knownValues = enumValues.filter((value) => value !== null)
     const knownName = options.names?.enumKnown(name) ?? `${name}Known`
     const p = escapeTemplateText(options.openEnumPrefix)
     // 0.2.1 matched every member by its string form; other members now
@@ -363,6 +401,13 @@ function buildAllOf(
   const ownNullable = isNullableSchema(schema)
 
   const [first, ...rest] = expressions
+  const merges = expressions.every((part) => part.mergeableObject)
+  recordBuild(
+    options.mergedAllOfs,
+    schema,
+    currentSchemaName,
+    rest.length === 0 || merges
+  )
   if (!first) return zodBuild("z.object({})", false, true)
   if (rest.length === 0) {
     return ownNullable && mayBeNullable(parts[0], schemaRegistry)
@@ -370,7 +415,7 @@ function buildAllOf(
       : first
   }
 
-  if (!expressions.every((part) => part.mergeableObject)) {
+  if (!merges) {
     return zodBuild(
       first.code + rest.map((part) => `.and(${part.code})`).join(""),
       intersectionAcceptsNull(expressions.map((part) => part.acceptsNull))
@@ -1113,7 +1158,13 @@ function buildZodObjectExpr(
         ? applyDefaultModifier(
             withOptional,
             propSchema as any,
-            options.optionalType === "nullish" || baseExpr.acceptsNull === true
+            options.optionalType === "nullish" || baseExpr.acceptsNull === true,
+            {
+              options,
+              nameMap,
+              schemaRegistry,
+              component: currentSchemaName,
+            }
           )
         : withOptional
     const finalType = isRequired ? baseType : withDefault
@@ -1241,7 +1292,8 @@ export function buildString(
 
 /**
  * Appends a default value to a Zod type expression when the OpenAPI schema defines one.
- * Skips applying default(null) for schemas that don't accept null values to prevent type errors.
+ * Skips a default the validator rejects: Zod returns defaults unparsed, and
+ * TypeScript rejects most of them.
  *
  * @param zodType - The Zod type expression to modify (as a string)
  * @param schema - The OpenAPI schema object that may contain a `default` value
@@ -1251,15 +1303,366 @@ export function buildString(
 function applyDefaultModifier(
   zodType: string,
   schema: any,
-  acceptsNull: boolean
+  acceptsNull: boolean,
+  context: DefaultContext
 ): string {
   if (!schema || schema.default === undefined) return zodType
 
-  if (schema.default === null && !acceptsNull) {
-    return zodType
-  }
+  const rejected =
+    schema.default === null
+      ? !acceptsNull
+      : rejectsValue(schema, schema.default, context)
+  recordBuild(
+    context.options.appliedDefaults,
+    schema,
+    context.component,
+    !rejected
+  )
+  if (rejected) return zodType
 
   return `${zodType}.default(${JSON.stringify(schema.default)})`
+}
+
+type DefaultContext = {
+  options: SchemaOptions
+  nameMap?: Map<string, string>
+  schemaRegistry?: Record<string, unknown>
+  /** The component whose emission built the schemas being checked. */
+  component?: string
+  seenRefs?: ReadonlySet<string>
+}
+
+/** The context for checking a component, whose emission built its schemas. */
+function refContext(refName: string, context: DefaultContext): DefaultContext {
+  return {
+    ...context,
+    component: context.nameMap?.get(refName) ?? refName,
+    seenRefs: new Set(context.seenRefs).add(refName),
+  }
+}
+
+/**
+ * Whether the validator generated for an inline `schema` certainly rejects
+ * `value`. Follows the generator's keyword precedence and answers false
+ * when unsure, so a default is only dropped when it would fail.
+ * `extraRequired` holds names a discriminator requires of this schema and
+ * its union options.
+ */
+function rejectsValue(
+  schema: any,
+  value: unknown,
+  context: DefaultContext,
+  extraRequired: Iterable<string> = []
+): boolean {
+  if (!isJsonObject(schema)) return false
+  if (value === null && isNullableSchema(schema)) return false
+  const rejects = (part: unknown) => rejectsValue(part, value, context)
+  const rejectsOption = (option: unknown) =>
+    rejectsValue(option, value, context, extraRequired)
+
+  if (typeof schema.$ref === "string") {
+    const refName = extractRefName(schema.$ref)
+    const target = context.schemaRegistry?.[refName]
+    if (!isJsonObject(target) || context.seenRefs?.has(refName)) return false
+    return namedRejectsValue(
+      refName,
+      target,
+      value,
+      refContext(refName, context)
+    )
+  }
+  if (schema.const !== undefined) return !sameJsonValue(schema.const, value)
+  if (Array.isArray(schema.enum)) return !enumIncludes(schema.enum, value)
+  if (schema.not) {
+    const baseSchema = { ...schema }
+    delete baseSchema.not
+    delete baseSchema.nullable
+    return hasMeaningfulSchemaKeys(baseSchema) && rejects(baseSchema)
+  }
+  if (Array.isArray(schema.allOf))
+    return allOfRejectsValue(schema, value, context, extraRequired)
+  if (Array.isArray(schema.oneOf)) {
+    const discriminator = schema.discriminator?.propertyName
+    const options = discriminator
+      ? applyDiscriminatorMapping(
+          schema.oneOf,
+          discriminator,
+          buildDiscriminatorMapping(schema.discriminator),
+          context.schemaRegistry
+        ).schemas
+      : schema.oneOf
+    return options.every(rejectsOption)
+  }
+  if (Array.isArray(schema.anyOf)) return schema.anyOf.every(rejectsOption)
+  if (schema.type === "object" || schema.properties) {
+    return objectRejectsValue(
+      schema.properties ?? {},
+      new Set([...(schema.required ?? []), ...extraRequired]),
+      value,
+      context
+    )
+  }
+  if (Array.isArray(schema.type)) {
+    return (
+      schema.type.length > 0 &&
+      schema.type.every((type: unknown) =>
+        rejects({ ...schema, type, nullable: false })
+      )
+    )
+  }
+
+  switch (schema.type) {
+    case "string":
+      return schema.format !== "binary" && typeof value !== "string"
+    case "boolean":
+      return typeof value !== "boolean"
+    case "null":
+      return value !== null
+    case "number":
+      return typeof value !== "number"
+    case "integer":
+      return !Number.isInteger(value)
+    case "array":
+      return arrayRejectsValue(schema, value, context)
+    default:
+      return false
+  }
+}
+
+/** `rejectsValue` for a component, which is built by `generateZodSchema`. */
+function namedRejectsValue(
+  refName: string,
+  schema: any,
+  value: unknown,
+  context: DefaultContext
+): boolean {
+  if (value === null && isNullableSchema(schema)) return false
+  const name = context.nameMap?.get(refName) ?? refName
+  if (opensEnum(name, schema, context.options)) {
+    if (enumIncludes(schema.enum, value)) return false
+    return !(
+      typeof value === "string" &&
+      (value.startsWith(context.options.openEnumPrefix) ||
+        schema.enum.some(
+          (member: unknown) => legacyEnumString(member) === value
+        ))
+    )
+  }
+  if (Array.isArray(schema.enum)) return !enumIncludes(schema.enum, value)
+  if (
+    schema.const !== null &&
+    typeof schema.const === "object" &&
+    !schema.$ref
+  ) {
+    return !sameJsonValue(schema.const, value)
+  }
+  if (Array.isArray(schema.allOf)) {
+    const discriminatorRequired = getDiscriminatorRequiredProperties(
+      context.schemaRegistry,
+      name,
+      context.nameMap
+    )
+    return allOfRejectsValue(schema, value, context, discriminatorRequired)
+  }
+  if (schema.type === "object" || schema.properties) {
+    return objectRejectsValue(
+      schema.properties ?? {},
+      namedRequired(refName, schema, context),
+      value,
+      context
+    )
+  }
+  if (schema.type === "array") return arrayRejectsValue(schema, value, context)
+  return rejectsValue(
+    schema,
+    value,
+    context,
+    getDiscriminatorRequiredProperties(
+      context.schemaRegistry,
+      name,
+      context.nameMap
+    )
+  )
+}
+
+/**
+ * An allOf the generator merged lets the last part that declares a property
+ * decide it, while an intersection checks every part on its own. Inline
+ * parts share the merged required list, and a referenced part keeps its own.
+ * Whatever a merge rejects, an intersection rejects too, so an allOf with no
+ * recorded build is checked as a merge. Answers false unless every part is a
+ * plain object.
+ */
+function allOfRejectsValue(
+  schema: any,
+  value: unknown,
+  context: DefaultContext,
+  extraRequired: Iterable<string> = []
+): boolean {
+  const parts = buildAllOfSchemas(schema)
+  if (!isJsonObject(value)) {
+    return parts.some((part) => rejectsValue(part, value, context))
+  }
+  const mergedRequired = getMergedRequiredFromAllOfParts(
+    parts,
+    context.schemaRegistry
+  )
+  for (const key of extraRequired) mergedRequired.add(key)
+  const objects: {
+    properties: Record<string, any>
+    required: Set<string>
+    context: DefaultContext
+  }[] = []
+  for (const part of parts) {
+    const source = resolveRefSchema(part, context.schemaRegistry)
+    const plainObject =
+      isJsonObject(source) &&
+      (source.type === "object" || isJsonObject(source.properties)) &&
+      !["allOf", "oneOf", "anyOf", "not", "enum", "const"].some(
+        (key) => source[key] !== undefined
+      )
+    if (!plainObject) return false
+    // A referenced part's properties were built when its component was.
+    const refName = part.$ref ? extractRefName(part.$ref) : undefined
+    objects.push({
+      properties: source.properties ?? {},
+      required: refName
+        ? namedRequired(refName, source, context)
+        : mergedRequired,
+      context: refName ? refContext(refName, context) : context,
+    })
+  }
+  if (
+    readBuild(context.options.mergedAllOfs, schema, context.component) === false
+  ) {
+    return objects.some((part) =>
+      Object.entries(part.properties).some(([key, propSchema]) =>
+        propertyRejectsValue(
+          key,
+          propSchema,
+          part.required,
+          value,
+          part.context
+        )
+      )
+    )
+  }
+
+  const properties = new Map<
+    string,
+    { schema: unknown; context: DefaultContext }
+  >()
+  const required = new Set<string>()
+  for (const part of objects) {
+    for (const [key, propSchema] of Object.entries(part.properties)) {
+      properties.set(key, { schema: propSchema, context: part.context })
+      if (part.required.has(key)) required.add(key)
+      else required.delete(key)
+    }
+  }
+  return [...properties].some(([key, property]) =>
+    propertyRejectsValue(
+      key,
+      property.schema,
+      required,
+      value,
+      property.context
+    )
+  )
+}
+
+/** Required names of a component object, including its discriminator. */
+function namedRequired(
+  refName: string,
+  schema: any,
+  context: DefaultContext
+): Set<string> {
+  const name = context.nameMap?.get(refName) ?? refName
+  return new Set([
+    ...(schema.required ?? []),
+    ...getDiscriminatorRequiredProperties(
+      context.schemaRegistry,
+      name,
+      context.nameMap
+    ),
+  ])
+}
+
+function objectRejectsValue(
+  properties: Record<string, any>,
+  required: Set<string>,
+  value: unknown,
+  context: DefaultContext
+): boolean {
+  if (!isJsonObject(value)) return true
+  return Object.entries(properties).some(([key, propSchema]) =>
+    propertyRejectsValue(key, propSchema, required, value, context)
+  )
+}
+
+function propertyRejectsValue(
+  key: string,
+  propSchema: unknown,
+  required: Set<string>,
+  value: Record<string, unknown>,
+  context: DefaultContext
+): boolean {
+  if (Object.hasOwn(value, key)) {
+    const nullish = context.options.optionalType === "nullish"
+    if (value[key] === null && nullish && !required.has(key)) return false
+    return rejectsValue(propSchema, value[key], context)
+  }
+  if (required.has(key)) return true
+  // An applied property default makes the key required in the output type.
+  // A child not emitted yet sits behind `z.lazy`, which TypeScript does not
+  // check.
+  return (
+    isJsonObject(propSchema) &&
+    readBuild(
+      context.options.appliedDefaults,
+      propSchema,
+      context.component
+    ) === true
+  )
+}
+
+function arrayRejectsValue(
+  schema: any,
+  value: unknown,
+  context: DefaultContext
+): boolean {
+  if (!Array.isArray(value)) return true
+  return value.some((item) => rejectsValue(schema.items, item, context))
+}
+
+function enumIncludes(members: unknown[], value: unknown): boolean {
+  return members.some((member) => sameJsonValue(member, value))
+}
+
+function isJsonObject(value: unknown): value is Record<string, any> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+/** JSON Schema equality: arrays by position, objects by key set. */
+function sameJsonValue(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, index) => sameJsonValue(item, b[index]))
+    )
+  }
+  if (isJsonObject(a) && isJsonObject(b)) {
+    const keys = Object.keys(a)
+    return (
+      keys.length === Object.keys(b).length &&
+      keys.every(
+        (key) => Object.hasOwn(b, key) && sameJsonValue(a[key], b[key])
+      )
+    )
+  }
+  return a === b
 }
 
 /**

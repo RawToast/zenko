@@ -40,7 +40,7 @@ export function findContentType(content: Record<string, any>): string {
   return contentTypes[0] || ""
 }
 
-function isTextContentType(contentType: string): boolean {
+export function isTextContentType(contentType: string): boolean {
   const normalized = contentType.toLowerCase().split(";")[0]?.trim()
   if (!normalized) return false
   if (normalized.startsWith("text/")) return true

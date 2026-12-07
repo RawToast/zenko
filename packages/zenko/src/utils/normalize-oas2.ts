@@ -1,4 +1,5 @@
 import type { OpenAPISpec, SchemaVersion } from "../zenko"
+import { isTextContentType } from "./schema-utils"
 
 const DEFAULT_MEDIA_TYPE = "application/json"
 const DEFINITIONS_REF_PREFIX = "#/definitions/"
@@ -109,7 +110,7 @@ export function normalizeOas2ToOas3(spec: OpenAPISpec): OpenAPISpec {
   delete cloned.produces
   cloned.openapi = cloned.openapi ?? "3.0.0"
 
-  return rewriteDefinitionRefs(cloned) as OpenAPISpec
+  return rewriteOas2Keywords(cloned) as OpenAPISpec
 }
 
 function normalizePathItem(
@@ -221,11 +222,23 @@ function normalizeOperation(
         continue
       }
       response.content = {
-        [mediaType]: { schema: response.schema },
+        [mediaType]: { schema: textBodySchema(mediaType, response.schema) },
       }
       delete response.schema
     }
   }
+}
+
+/**
+ * A text body keeps a `$ref` as written, but a nullable reference becomes an
+ * `allOf` wrapper that text normalization turns into a string. Ignore
+ * `x-nullable` there so the referenced schema still applies.
+ */
+function textBodySchema(mediaType: string, schema: unknown): unknown {
+  if (!isTextContentType(mediaType) || !isPlainObject(schema)) return schema
+  if (typeof schema.$ref !== "string") return schema
+  const { "x-nullable": _, ...rest } = schema
+  return rest
 }
 
 function mergeOas2Parameters(
@@ -330,15 +343,35 @@ function formDataToSchema(formParams: JsonObject[]): JsonObject {
   }
 }
 
-function rewriteDefinitionRefs(value: unknown): unknown {
+/** Keys whose values are data, not schemas. */
+const LITERAL_KEYS = new Set(["default", "enum", "example", "examples"])
+/** Keys whose values map names, such as property names, to objects. */
+const NAME_MAP_KEYS = new Set([
+  "properties",
+  "patternProperties",
+  "definitions",
+  "schemas",
+  "parameters",
+  "responses",
+  "headers",
+  "paths",
+])
+
+/**
+ * Rewrite `#/definitions/` refs and the `x-nullable` extension for OAS3.
+ * `keysAreNames` marks an object whose keys are names, not keywords.
+ */
+function rewriteOas2Keywords(value: unknown, keysAreNames = false): unknown {
   if (Array.isArray(value)) {
-    return value.map(rewriteDefinitionRefs)
+    return value.map((item) => rewriteOas2Keywords(item))
   }
   if (!isPlainObject(value)) return value
 
   const result: JsonObject = {}
   for (const [key, nested] of Object.entries(value)) {
-    if (
+    if (!keysAreNames && LITERAL_KEYS.has(key)) {
+      result[key] = nested
+    } else if (
       key === "$ref" &&
       typeof nested === "string" &&
       nested.startsWith(DEFINITIONS_REF_PREFIX)
@@ -347,10 +380,23 @@ function rewriteDefinitionRefs(value: unknown): unknown {
         COMPONENTS_SCHEMAS_REF_PREFIX +
         nested.slice(DEFINITIONS_REF_PREFIX.length)
     } else {
-      result[key] = rewriteDefinitionRefs(nested)
+      result[key] = rewriteOas2Keywords(
+        nested,
+        !keysAreNames && NAME_MAP_KEYS.has(key)
+      )
     }
   }
-  return result
+  if (keysAreNames || result["x-nullable"] !== true) return result
+
+  const { "x-nullable": _, ...schema } = result
+  if (typeof schema.$ref !== "string") return { ...schema, nullable: true }
+  // OAS3 ignores `nullable` next to `$ref`, so wrap the reference. Zenko
+  // also reads `default` next to `$ref`.
+  return {
+    allOf: [{ $ref: schema.$ref }],
+    nullable: true,
+    ...(schema.default !== undefined ? { default: schema.default } : {}),
+  }
 }
 
 function pickMediaType(types: string[]): string {

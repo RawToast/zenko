@@ -664,6 +664,468 @@ describe("inline specs", () => {
     expect(parses(Box, { excluded: [null, "ok"] })).toBe(false)
   })
 
+  test("defaults the validator rejects are not applied", async () => {
+    const sort = { allOf: [{ $ref: "#/components/schemas/Sort" }] }
+    const mode = {
+      type: "object",
+      required: ["mode"],
+      properties: { mode: { enum: ["on", "off"] } },
+    }
+    const file = generateInline(
+      "rejected-defaults",
+      {
+        Sort: { type: "string", enum: ["asc", "desc"] },
+        Option: { type: "object", properties: { kind: { type: "string" } } },
+        AnyOption: {
+          anyOf: [{ type: "object", properties: { kind: { type: "string" } } }],
+        },
+        OneOption: {
+          oneOf: [{ type: "object", properties: { kind: { type: "string" } } }],
+        },
+        Choice: {
+          oneOf: [
+            { $ref: "#/components/schemas/Option" },
+            { $ref: "#/components/schemas/AnyOption" },
+            { $ref: "#/components/schemas/OneOption" },
+          ],
+          discriminator: { propertyName: "kind" },
+        },
+        Box: {
+          type: "object",
+          properties: {
+            enumOk: { enum: ["a", "b"], default: "a" },
+            enumBad: { enum: ["a", "b"], default: "c" },
+            constBad: { const: "a", default: "b" },
+            objectConstOk: { const: { a: 1 }, default: { a: 1 } },
+            objectConstBad: { const: { a: 1 }, default: { a: 2 } },
+            refOk: { ...sort, default: "asc" },
+            refBad: { ...sort, default: "ASC" },
+            typeBad: { type: "integer", default: "10" },
+            fractionBad: { type: "integer", default: 1.5 },
+            itemsBad: {
+              type: "array",
+              items: { enum: ["x"] },
+              default: ["y"],
+            },
+            nestedOk: { ...mode, default: { mode: "on" } },
+            nestedBad: { ...mode, default: { mode: "auto" } },
+            nestedMissing: { ...mode, default: {} },
+            nullChild: {
+              type: "object",
+              properties: { inner: { type: "null", default: null } },
+              default: {},
+            },
+            optionOk: {
+              $ref: "#/components/schemas/Option",
+              default: { kind: "x" },
+            },
+            optionMissing: {
+              $ref: "#/components/schemas/Option",
+              default: {},
+            },
+            anyOptionOk: {
+              $ref: "#/components/schemas/AnyOption",
+              default: { kind: "x" },
+            },
+            anyOptionMissing: {
+              $ref: "#/components/schemas/AnyOption",
+              default: {},
+            },
+            oneOptionMissing: {
+              $ref: "#/components/schemas/OneOption",
+              default: {},
+            },
+            shapeBad: {
+              properties: { a: { type: "string" } },
+              default: ["a"],
+            },
+            unionOk: {
+              anyOf: [{ type: "string" }, { type: "integer" }],
+              default: 5,
+            },
+          },
+        },
+      },
+      "3.1.0"
+    )
+    expectTypecheck(file)
+    const { Box } = await load(file)
+    expect(Box?.safeParse({})).toEqual({
+      success: true,
+      data: {
+        enumOk: "a",
+        objectConstOk: { a: 1 },
+        refOk: "asc",
+        nestedOk: { mode: "on" },
+        optionOk: { kind: "x" },
+        anyOptionOk: { kind: "x" },
+        unionOk: 5,
+      },
+    })
+  })
+
+  test("defaults the emitted validator accepts are kept", async () => {
+    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+    const kind = (value?: string) => ({
+      type: "object",
+      required: ["kind"],
+      properties: { kind: value ? { const: value } : { type: "string" } },
+    })
+    const pet = {
+      oneOf: [ref("Cat"), ref("Dog")],
+      discriminator: {
+        propertyName: "kind",
+        mapping: { kitten: "#/components/schemas/Cat" },
+      },
+    }
+    const file = generateInline(
+      "accepted-defaults",
+      {
+        Cat: kind("cat"),
+        Dog: kind("dog"),
+        Count: { type: "integer", enum: [1, 2] },
+        Pinned: { enum: ["a", "b"], const: "a" },
+        Optional: { type: "object", properties: { key: { type: "string" } } },
+        RequiresKey: { type: "object", required: ["key"] },
+        Combined: { allOf: [ref("Optional"), ref("RequiresKey")] },
+        Box: {
+          type: "object",
+          properties: {
+            mapped: { ...pet, default: { kind: "kitten" } },
+            unmapped: { ...pet, default: { kind: "lion" } },
+            openLegacy: { allOf: [ref("Count")], default: "1" },
+            openUnknown: { allOf: [ref("Count")], default: "Unknown:3" },
+            openBad: { allOf: [ref("Count")], default: true },
+            namedEnum: { allOf: [ref("Pinned")], default: "b" },
+            anyOfWins: {
+              type: "string",
+              anyOf: [{ type: "integer" }],
+              default: 1,
+            },
+            overridden: {
+              allOf: [
+                { type: "object", properties: { x: { default: "a" } } },
+                { type: "object", properties: { x: { type: "string" } } },
+              ],
+              default: {},
+            },
+            requiredByPart: {
+              allOf: [
+                { type: "object", properties: { key: { type: "string" } } },
+                { type: "object", required: ["key"] },
+              ],
+              default: {},
+            },
+            skippedChild: {
+              type: "object",
+              properties: { inner: { type: "string", default: null } },
+              default: {},
+            },
+            combined: { ...ref("Combined"), default: {} },
+          },
+        },
+      },
+      "3.1.0",
+      { openEnums: ["Count"] }
+    )
+    expectTypecheck(file)
+    const { Box } = await load(file)
+    expect(Box?.safeParse({})).toEqual({
+      success: true,
+      data: {
+        mapped: { kind: "kitten" },
+        openLegacy: "1",
+        openUnknown: "Unknown:3",
+        namedEnum: "b",
+        anyOfWins: 1,
+        overridden: {},
+        skippedChild: {},
+        combined: {},
+      },
+    })
+  })
+
+  test("defaults in recursive schemas follow the emitted validators", async () => {
+    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+    const file = generateInline(
+      "recursive-defaults",
+      {
+        Node: {
+          type: "object",
+          properties: {
+            child: {
+              anyOf: [
+                { type: "null" },
+                {
+                  type: "object",
+                  properties: { parent: { ...ref("Node"), default: {} } },
+                },
+              ],
+              default: null,
+            },
+          },
+        },
+        Other: {
+          anyOf: [
+            { type: "null" },
+            { type: "object", properties: { item: ref("Item") } },
+          ],
+        },
+        Item: {
+          type: "object",
+          properties: { child: { ...ref("Other"), default: null } },
+        },
+        Holder: {
+          type: "object",
+          properties: { item: { ...ref("Item"), default: {} } },
+        },
+        Required: {
+          type: "object",
+          required: ["x"],
+          properties: { x: { type: "string" } },
+        },
+        Linked: {
+          type: "object",
+          properties: { x: { type: "string" }, box: ref("Box") },
+        },
+        Box: {
+          type: "object",
+          properties: {
+            item: { allOf: [ref("Required"), ref("Linked")], default: {} },
+          },
+        },
+      },
+      "3.1.0"
+    )
+    expectTypecheck(file)
+    const { Node, Item, Holder, Box } = await load(file)
+    expect(Node?.safeParse({})).toEqual({
+      success: true,
+      data: { child: null },
+    })
+    // Item is emitted before Other, so its null default is not applied.
+    expect(Item?.safeParse({})).toEqual({ success: true, data: {} })
+    expect(Holder?.safeParse({})).toEqual({ success: true, data: { item: {} } })
+    // Linked refers back to Box, so the allOf is an intersection and `x`
+    // stays required.
+    expect(Box?.safeParse({})).toEqual({ success: true, data: {} })
+  })
+
+  test("a shared allOf keeps each component's merge decision", async () => {
+    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+    // One object in two places, as a YAML anchor produces.
+    const shared = { allOf: [ref("Required"), ref("Linked")] }
+    const file = generateInline(
+      "shared-allof",
+      {
+        Required: {
+          type: "object",
+          required: ["x"],
+          properties: { x: { type: "string" } },
+        },
+        Linked: {
+          type: "object",
+          properties: { x: { type: "string" }, box: ref("Box") },
+        },
+        Box: { type: "object", properties: { item: shared } },
+        Other: { type: "object", properties: { item: shared } },
+        Holder: {
+          type: "object",
+          properties: { box: { ...ref("Box"), default: { item: {} } } },
+        },
+      },
+      "3.1.0"
+    )
+    expectTypecheck(file)
+    const { Holder } = await load(file)
+    // Box intersects the parts, so `x` stays required and the default is
+    // dropped.
+    expect(Holder?.safeParse({})).toEqual({ success: true, data: {} })
+  })
+
+  test("a shared property keeps each component's default decision", async () => {
+    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+    // One object in two places, as a YAML anchor produces.
+    const shared = { ...ref("Node"), default: {} }
+    const file = generateInline(
+      "shared-property",
+      {
+        Node: {
+          type: "object",
+          properties: {
+            q: { ...ref("NullValue"), default: null },
+            link: ref("Early"),
+          },
+        },
+        NullValue: { type: "null" },
+        Early: { type: "object", properties: { p: shared } },
+        Late: { type: "object", properties: { p: shared } },
+        Holder: {
+          type: "object",
+          properties: { value: { ...ref("Early"), default: {} } },
+        },
+      },
+      "3.1.0"
+    )
+    expectTypecheck(file)
+    const { Holder } = await load(file)
+    // Early applies its default for `p`, so `{}` lacks a key its output
+    // requires and the outer default is dropped.
+    expect(Holder?.safeParse({})).toEqual({ success: true, data: {} })
+  })
+
+  test("an allOf reads a referenced part's defaults from that component", async () => {
+    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+    const empty = { type: "object", properties: {} }
+    const file = generateInline("allof-ref-default", {
+      A: {
+        type: "object",
+        properties: {
+          x: { type: "string", default: "x" },
+          inner: { allOf: [ref("Leaf")], default: {} },
+        },
+      },
+      Leaf: {
+        type: "object",
+        properties: { y: { type: "string", default: "y" } },
+      },
+      B: {
+        type: "object",
+        properties: {
+          one: { allOf: [ref("A")], default: {} },
+          two: { allOf: [ref("A"), empty], default: {} },
+          kept: { allOf: [ref("A"), empty], default: { x: "x" } },
+        },
+      },
+    })
+    expectTypecheck(file)
+    const { B } = await load(file)
+    // `A` applies its default for `x`, so `{}` lacks a key its output requires
+    // and is dropped. `inner` drops its own default, so it stays optional.
+    expect(B?.safeParse({})).toEqual({
+      success: true,
+      data: { kept: { x: "x" } },
+    })
+  })
+
+  test("Swagger 2 x-nullable accepts null", async () => {
+    const file = path.join(tempDir, "swagger-x-nullable.ts")
+    const swagger = {
+      swagger: "2.0",
+      info: { title: "x-nullable", version: "1.0.0" },
+      paths: {
+        "/code": {
+          get: {
+            operationId: "getCode",
+            produces: ["text/plain"],
+            responses: {
+              "200": {
+                description: "ok",
+                schema: { $ref: "#/definitions/Code", "x-nullable": true },
+              },
+            },
+          },
+        },
+      },
+      definitions: {
+        Owner: { type: "object", properties: { id: { type: "integer" } } },
+        Code: { type: "string", enum: ["a", "b"] },
+        Literal: { enum: [{ "x-nullable": true }] },
+        Pet: {
+          type: "object",
+          required: ["name", "owner", "tag"],
+          properties: {
+            name: { type: "string", "x-nullable": true },
+            owner: { $ref: "#/definitions/Owner", "x-nullable": true },
+            tag: { type: "string", "x-nullable": false },
+            code: {
+              $ref: "#/definitions/Code",
+              "x-nullable": true,
+              default: "a",
+            },
+            "x-nullable": { type: "boolean" },
+            flags: {
+              type: "object",
+              properties: { "x-nullable": { type: "boolean" } },
+              default: { "x-nullable": true },
+            },
+          },
+        },
+      },
+    } as unknown as OpenAPISpec
+    fs.writeFileSync(file, generate(swagger))
+    expectTypecheck(file)
+    const { Pet, Literal } = await load(file)
+    const { getCode } = (await import(file)) as {
+      getCode: { response: Parser }
+    }
+    // A text body keeps the reference, so x-nullable does not apply there.
+    expect(parses(getCode.response, "a")).toBe(true)
+    expect(parses(getCode.response, "c")).toBe(false)
+    expect(parses(Literal, { "x-nullable": true })).toBe(true)
+    expect(parses(Literal, { nullable: true })).toBe(false)
+    expect(
+      Pet?.safeParse({ name: null, owner: null, tag: "a", "x-nullable": true })
+    ).toEqual({
+      success: true,
+      data: {
+        name: null,
+        owner: null,
+        tag: "a",
+        code: "a",
+        "x-nullable": true,
+        flags: { "x-nullable": true },
+      },
+    })
+    expect(parses(Pet, { name: "a", owner: null, tag: "a", code: null })).toBe(
+      true
+    )
+    expect(parses(Pet, { name: null, owner: null, tag: "a" })).toBe(true)
+    expect(parses(Pet, { name: "Rex", owner: { id: 1 }, tag: "a" })).toBe(true)
+    expect(parses(Pet, { name: "Rex", owner: { id: "1" }, tag: "a" })).toBe(
+      false
+    )
+    expect(parses(Pet, { name: "Rex", owner: { id: 1 }, tag: null })).toBe(
+      false
+    )
+  })
+
+  test("a nullable reference in an OAS3 text response stays a string", async () => {
+    const file = path.join(tempDir, "text-nullable-ref.ts")
+    const oas3 = {
+      openapi: "3.0.3",
+      info: { title: "text-nullable-ref", version: "1.0.0" },
+      paths: {
+        "/count": {
+          get: {
+            operationId: "getCount",
+            responses: {
+              "200": {
+                description: "ok",
+                content: {
+                  "text/plain": {
+                    schema: {
+                      allOf: [{ $ref: "#/components/schemas/Count" }],
+                      nullable: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      components: { schemas: { Count: { type: "integer" } } },
+    } as unknown as OpenAPISpec
+    fs.writeFileSync(file, generate(oas3))
+    expectTypecheck(file)
+    const { getCount } = (await import(file)) as {
+      getCount: { response: Parser }
+    }
+    expect(parses(getCount.response, "1")).toBe(true)
+    expect(parses(getCount.response, null)).toBe(true)
+  })
+
   test("a negated reference to a nullable parent skips the null default", async () => {
     const file = generateInline("recursive-not-default", {
       Tree: {
