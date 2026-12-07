@@ -1038,6 +1038,129 @@ describe("operation filtering", () => {
   })
 })
 
+describe("allOf with validators that cannot be merged", () => {
+  const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+  const field = (name: string) => ({
+    type: "object",
+    properties: { [name]: { type: "string" } },
+    required: [name],
+  })
+
+  test("loads a recursive extension and validates nested children", async () => {
+    const file = generateInline("recursive-extension", {
+      Tree: {
+        allOf: [{ type: "object" }],
+        properties: { child: ref("Branch") },
+      },
+      Branch: { allOf: [ref("Tree"), field("label")] },
+      Root: { allOf: [field("id"), ref("Branch")] },
+    })
+    const { Root } = await load(file)
+    const tree = { id: "root", label: "a", child: { label: "b" } }
+    expect(Root?.safeParse(tree)).toMatchObject({ success: true, data: tree })
+    expect(parses(Root, { ...tree, child: {} })).toBe(false)
+    expect(parses(Root, { ...tree, id: 1 })).toBe(false)
+    expectTypecheck(file)
+  })
+
+  test("a discriminator on a base object preserves inherited field types", async () => {
+    const Pet = {
+      ...field("name"),
+      discriminator: {
+        propertyName: "name",
+        mapping: { cat: ref("Cat").$ref },
+      },
+    }
+    const Cat = { allOf: [ref("Pet"), field("color")] }
+    for (const [i, schemas] of [
+      { Pet, Cat },
+      { Cat, Pet },
+    ].entries()) {
+      const file = generateInline(`inherited-pet-${i}`, schemas)
+      fs.appendFileSync(
+        file,
+        "\nexport const petName = (cat: Cat): string => cat.name;\n"
+      )
+      expectTypecheck(file)
+      const generated = await load(file)
+      expect(parses(generated.Cat, { name: "cat", color: "gray" })).toBe(true)
+      expect(parses(generated.Cat, { color: "gray" })).toBe(false)
+    }
+  })
+
+  test("a recursive mapped union validates its nested options", async () => {
+    const file = generateInline("mapped-tree", {
+      Group: {
+        type: "object",
+        required: ["child"],
+        properties: { kind: { type: "string" }, child: ref("Node") },
+      },
+      Leaf: {
+        type: "object",
+        required: ["value"],
+        properties: {
+          kind: { type: "string" },
+          value: { type: "string" },
+        },
+      },
+      Node: {
+        oneOf: [ref("Leaf")],
+        discriminator: {
+          propertyName: "kind",
+          mapping: {
+            leaf: ref("Leaf").$ref,
+            group: ref("Group").$ref,
+          },
+        },
+      },
+    })
+    const { Node } = await load(file)
+    const tree = { kind: "group", child: { kind: "leaf", value: "ok" } }
+    expect(Node?.safeParse(tree)).toMatchObject({ success: true, data: tree })
+    expect(parses(Node, { ...tree, child: { kind: "leaf" } })).toBe(false)
+    expect(parses(Node, { ...tree, kind: "other" })).toBe(false)
+    expectTypecheck(file)
+  })
+
+  test("validates each union branch and keeps object refinements", async () => {
+    const file = generateInline("union-refinement", {
+      Choice: {
+        allOf: [
+          { type: "object", anyOf: [field("left"), field("right")] },
+          field("id"),
+        ],
+      },
+      Checked: {
+        allOf: [
+          field("id"),
+          {
+            ...field("name"),
+            not: {
+              properties: { name: { const: "reserved" } },
+              required: ["name"],
+            },
+          },
+        ],
+      },
+    })
+    const { Choice, Checked } = await load(file)
+    for (const value of [
+      { id: "x", left: "a" },
+      { id: "x", right: "b" },
+    ]) {
+      expect(Choice?.safeParse(value)).toMatchObject({
+        success: true,
+        data: value,
+      })
+    }
+    expect(parses(Choice, { id: "x" })).toBe(false)
+    expect(parses(Choice, { left: "a" })).toBe(false)
+    expect(parses(Checked, { id: "x", name: "valid" })).toBe(true)
+    expect(parses(Checked, { id: "x", name: "reserved" })).toBe(false)
+    expectTypecheck(file)
+  })
+})
+
 describe("recursive nullable allOf", () => {
   test("loads and validates", async () => {
     const file = path.join(tempDir, "recursive.ts")

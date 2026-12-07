@@ -23,6 +23,24 @@ const defaultOptions: SchemaOptions = {
   openEnumPrefix: "Unknown:",
 }
 
+function generateComponents(
+  schemaRegistry: Record<string, unknown>
+): SchemaOptions {
+  const options = { ...defaultOptions, mergeableObjects: new Set<string>() }
+  const generated = new Set<string>()
+  for (const [name, component] of Object.entries(schemaRegistry)) {
+    generateZodSchema(
+      name,
+      component,
+      generated,
+      options,
+      undefined,
+      schemaRegistry
+    )
+  }
+  return options
+}
+
 describe("applyOptionalModifier", () => {
   test("should apply optional modifier", () => {
     expect(applyOptionalModifier("z.string()", "optional")).toBe(
@@ -740,11 +758,12 @@ describe("generateZodSchema", () => {
         },
       ],
     }
+    const options = generateComponents(schemaRegistry)
     const result = generateZodSchema(
       "ListRecordsError",
       schema,
       generatedTypes,
-      defaultOptions,
+      options,
       undefined,
       schemaRegistry
     )
@@ -787,11 +806,12 @@ describe("generateZodSchema", () => {
         },
       ],
     }
+    const options = generateComponents(schemaRegistry)
     const result = generateZodSchema(
       "ListRecordsError",
       schema,
       generatedTypes,
-      defaultOptions,
+      options,
       undefined,
       schemaRegistry
     )
@@ -1128,9 +1148,10 @@ describe("discriminator with inline schemas", () => {
         propertyName: "type",
       },
     }
+    const options = generateComponents(schemaRegistry)
     const result = getZodTypeFromSchema(
       schema,
-      defaultOptions,
+      options,
       undefined,
       schemaRegistry
     )

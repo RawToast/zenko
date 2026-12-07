@@ -1,5 +1,8 @@
 import type { GeneratedNames } from "../utils/generated-names"
-import { extractRefName } from "../utils/topological-sort"
+import {
+  discriminatorMappingRefs,
+  extractRefName,
+} from "../utils/topological-sort"
 import { formatPropertyName } from "../utils/property-name"
 import { legacyEnumString } from "../utils/schema-utils"
 
@@ -11,6 +14,8 @@ export type SchemaOptions = {
   optionalType: "optional" | "nullable" | "nullish"
   openEnums: boolean | string[]
   openEnumPrefix: string
+  /** Named validators that support object merging after removing nullable layers. */
+  mergeableObjects?: Set<string>
   /** Named schemas already emitted with an outer `.nullable()`. */
   nullableSchemas?: Set<string>
   /** Known null acceptance for named validators already emitted. */
@@ -19,10 +24,18 @@ export type SchemaOptions = {
 
 // Unresolved references and validators selected at runtime have unknown acceptance.
 type NullAcceptance = boolean | undefined
-type ZodBuild = { code: string; acceptsNull: NullAcceptance }
+type ZodBuild = {
+  code: string
+  acceptsNull: NullAcceptance
+  mergeableObject: boolean
+}
 
-function zodBuild(code: string, acceptsNull: NullAcceptance): ZodBuild {
-  return { code, acceptsNull }
+function zodBuild(
+  code: string,
+  acceptsNull: NullAcceptance,
+  mergeableObject = false
+): ZodBuild {
+  return { code, acceptsNull, mergeableObject }
 }
 
 const ZOD_UNKNOWN = zodBuild("z.unknown()", true)
@@ -135,6 +148,7 @@ export function generateZodSchema(
     schema,
     options
   )
+  if (build.mergeableObject) options.mergeableObjects?.add(name)
   recordNullability(name, build, options)
   return `export const ${name} = ${build.code};`
 }
@@ -237,52 +251,9 @@ function isNullableSchema(schema: any): boolean {
   return schema?.nullable === true && !schema.$ref
 }
 
-function isMergeableAllOf(
-  parts: unknown[],
-  schemaRegistry?: Record<string, unknown>
-): boolean {
-  return parts.every((part) => isObjectSchema(part, schemaRegistry))
-}
-
-/**
- * Whether the Zod type generated for a schema is ZodNullable at the top
- * level. Mirrors what buildAllOf emits for allOf schemas. A component is
- * resolved once per query. A component that refers back to itself reads as
- * false, which is also its final answer: inside an allOf cycle no part
- * carries its own `nullable`, and every part must be nullable.
- */
-function generatesNullable(
-  root: any,
-  schemaRegistry?: Record<string, unknown>
-): boolean {
-  const resolved = new Map<string, boolean>()
-  const generates = (schema: any): boolean => {
-    if (schema?.$ref) {
-      const refName = extractRefName(schema.$ref)
-      const known = resolved.get(refName)
-      if (known !== undefined) return known
-      resolved.set(refName, false)
-      const result = generates(schemaRegistry?.[refName])
-      resolved.set(refName, result)
-      return result
-    }
-    if (isNullableSchema(schema)) return true
-    if (!Array.isArray(schema?.allOf)) return false
-    const parts = buildAllOfSchemas(schema)
-    if (parts.length === 1) return parts.every(generates)
-    return (
-      parts.length > 1 &&
-      isMergeableAllOf(parts, schemaRegistry) &&
-      parts.every(generates)
-    )
-  }
-  return generates(root)
-}
-
 /**
  * Whether a nullable schema is reachable through $ref, allOf, anyOf or
- * oneOf. Over-approximates generatesNullable, which is safe for deciding
- * where to strip nullable layers. Each component is visited once.
+ * oneOf. Each component is visited once.
  */
 function mayBeNullable(
   root: any,
@@ -353,8 +324,8 @@ function buildAllOf(
 ): ZodBuild {
   const parts = buildAllOfSchemas(schema)
   const mergedRequired = getMergedRequiredFromAllOfParts(parts, schemaRegistry)
-  const toExpr = (part: any) =>
-    getZodExprFromSchema(
+  const expressions = parts.map((part) => {
+    const result = getZodExprFromSchema(
       part,
       options,
       nameMap,
@@ -363,42 +334,42 @@ function buildAllOf(
       ownName,
       mergedRequired
     )
+    // Keep intersection semantics for untyped compositions and inline
+    // references whose component registry is unavailable here.
+    const source = resolveRefSchema(part, schemaRegistry)
+    const objectPart =
+      Array.isArray(source?.allOf) ||
+      source?.type === "object" ||
+      source?.properties !== undefined ||
+      source?.additionalProperties !== undefined
+    return { ...result, mergeableObject: result.mergeableObject && objectPart }
+  })
   const ownNullable = isNullableSchema(schema)
 
-  const [onlyPart] = parts
-  if (parts.length === 0) return zodBuild("z.object({})", false)
-  if (parts.length === 1) {
-    const expr = toExpr(onlyPart)
-    if (ownNullable && mayBeNullable(onlyPart, schemaRegistry)) {
-      return zodBuild(`${STRIP_NULLABLE}(${expr.code})`, expr.acceptsNull)
-    }
-    return expr
+  const [first, ...rest] = expressions
+  if (!first) return zodBuild("z.object({})", false, true)
+  if (rest.length === 0) {
+    return ownNullable && mayBeNullable(parts[0], schemaRegistry)
+      ? { ...first, code: `${STRIP_NULLABLE}(${first.code})` }
+      : first
   }
 
-  if (!isMergeableAllOf(parts, schemaRegistry)) {
-    const exprs = parts.map(toExpr)
-    const [first, ...rest] = exprs
-    const code = `${first!.code}${rest.map((part) => `.and(${part.code})`).join("")}`
+  if (!expressions.every((part) => part.mergeableObject)) {
     return zodBuild(
-      code,
-      intersectionAcceptsNull(exprs.map((part) => part.acceptsNull))
+      first.code + rest.map((part) => `.and(${part.code})`).join(""),
+      intersectionAcceptsNull(expressions.map((part) => part.acceptsNull))
     )
   }
 
-  const [first, ...rest] = parts.map((part) => {
-    const { code } = toExpr(part)
-    return mayBeNullable(part, schemaRegistry)
-      ? `${STRIP_NULLABLE}(${code})`
-      : code
-  })
-  const merged = `${first}${rest.map((part) => `.merge(${part})`).join("")}`
-  const allNullable = parts.every((part) =>
-    generatesNullable(part, schemaRegistry)
-  )
-  if (allNullable && !ownNullable) {
-    return zodBuild(`${merged}.nullable()`, true)
-  }
-  return zodBuild(merged, false)
+  const unwrap = (part: ZodBuild) =>
+    isNullableBuild(part, options)
+      ? `${STRIP_NULLABLE}(${part.code})`
+      : part.code
+  const merged =
+    unwrap(first) + rest.map((part) => `.merge(${unwrap(part)})`).join("")
+  const nullable =
+    !ownNullable && expressions.every((part) => isNullableBuild(part, options))
+  return zodBuild(nullable ? `${merged}.nullable()` : merged, nullable, true)
 }
 
 function applyNullableExpr(
@@ -407,7 +378,7 @@ function applyNullableExpr(
   options: SchemaOptions
 ): ZodBuild {
   if (isNullableSchema(schema) && !isNullableBuild(build, options)) {
-    return zodBuild(`${build.code}.nullable()`, true)
+    return zodBuild(`${build.code}.nullable()`, true, build.mergeableObject)
   }
   return build
 }
@@ -537,99 +508,26 @@ function schemaReferencesName(
   if (!schema || visited.has(schema)) return false
   visited.add(schema)
 
-  if (schema.$ref) {
-    const refName = extractRefName(schema.$ref)
-    const resolvedName = nameMap?.get(refName) || refName
-    if (resolvedName === targetName) return true
-    const resolvedSchema = schemaRegistry?.[refName]
-    if (resolvedSchema) {
-      return schemaReferencesName(
-        resolvedSchema,
-        targetName,
-        schemaRegistry,
-        nameMap,
-        visited
-      )
-    }
-  }
-
-  if (Array.isArray(schema.allOf)) {
-    return schema.allOf.some((part: any) =>
-      schemaReferencesName(part, targetName, schemaRegistry, nameMap, visited)
+  const references = (part: unknown) =>
+    schemaReferencesName(part, targetName, schemaRegistry, nameMap, visited)
+  const referencesTarget = (ref: string) => {
+    const name = extractRefName(ref)
+    return (
+      (nameMap?.get(name) ?? name) === targetName ||
+      references(schemaRegistry?.[name])
     )
   }
-
-  if (Array.isArray(schema.oneOf)) {
-    return schema.oneOf.some((part: any) =>
-      schemaReferencesName(part, targetName, schemaRegistry, nameMap, visited)
-    )
-  }
-
-  if (Array.isArray(schema.anyOf)) {
-    return schema.anyOf.some((part: any) =>
-      schemaReferencesName(part, targetName, schemaRegistry, nameMap, visited)
-    )
-  }
-
-  if (schema.not) {
-    return schemaReferencesName(
-      schema.not,
-      targetName,
-      schemaRegistry,
-      nameMap,
-      visited
-    )
-  }
-
-  if (schema.items) {
-    return schemaReferencesName(
-      schema.items,
-      targetName,
-      schemaRegistry,
-      nameMap,
-      visited
-    )
-  }
-
-  if (schema.properties) {
-    return Object.values(schema.properties).some((value) =>
-      schemaReferencesName(value, targetName, schemaRegistry, nameMap, visited)
-    )
-  }
-
-  if (
-    schema.additionalProperties &&
-    typeof schema.additionalProperties === "object"
-  ) {
-    return schemaReferencesName(
-      schema.additionalProperties,
-      targetName,
-      schemaRegistry,
-      nameMap,
-      visited
-    )
-  }
-
-  return false
-}
-
-function isObjectSchema(
-  schema: any,
-  schemaRegistry?: Record<string, unknown>
-): boolean {
-  const resolvedSchema = resolveRefSchema(schema, schemaRegistry)
-  if (!resolvedSchema) return false
-  if (resolvedSchema.allOf && Array.isArray(resolvedSchema.allOf)) {
-    const allOfSchemas = buildAllOfSchemas(resolvedSchema)
-    return allOfSchemas.every((part: any) =>
-      isObjectSchema(part, schemaRegistry)
-    )
-  }
+  if (schema.$ref) return referencesTarget(schema.$ref)
 
   return (
-    resolvedSchema.type === "object" ||
-    resolvedSchema.properties !== undefined ||
-    resolvedSchema.additionalProperties !== undefined
+    ["allOf", "oneOf", "anyOf"].some(
+      (key) => Array.isArray(schema[key]) && schema[key].some(references)
+    ) ||
+    discriminatorMappingRefs(schema, "validator").some(referencesTarget) ||
+    references(schema.not) ||
+    references(schema.items) ||
+    Object.values(schema.properties ?? {}).some(references) ||
+    references(schema.additionalProperties)
   )
 }
 
@@ -838,7 +736,7 @@ function buildZodDiscriminatedUnion(
   if (unionParts.length === 0) return ZOD_UNKNOWN
   if (unionParts.length === 1) return unionParts[0] ?? ZOD_UNKNOWN
   // z.discriminatedUnion only accepts object options, not intersections.
-  if (hasUnmapped || !isMergeableAllOf(mappedSchemas, schemaRegistry)) {
+  if (hasUnmapped || !unionParts.every((part) => part.mergeableObject)) {
     return unionExprs(unionParts)
   }
   return zodBuild(
@@ -921,7 +819,11 @@ function buildZodType(
       // Add explicit type annotation to prevent 'any' type inference with circular refs
       return zodBuild(`z.lazy((): z.ZodType => ${resolvedName})`, acceptsNull)
     }
-    return zodBuild(resolvedName, acceptsNull)
+    return zodBuild(
+      resolvedName,
+      acceptsNull,
+      options.mergeableObjects?.has(resolvedName)
+    )
   }
 
   if (schema.const !== undefined && isPrimitiveConstValue(schema.const)) {
@@ -1218,15 +1120,15 @@ function buildZodObjectExpr(
       : `z.object({\n${properties.join("\n")}\n})`
 
   if (schema.additionalProperties === undefined) {
-    return zodBuild(baseObject, false)
+    return zodBuild(baseObject, false, true)
   }
 
   if (schema.additionalProperties === false) {
-    return zodBuild(`${baseObject}.strict()`, false)
+    return zodBuild(`${baseObject}.strict()`, false, true)
   }
 
   if (schema.additionalProperties === true) {
-    return zodBuild(`${baseObject}.passthrough()`, false)
+    return zodBuild(`${baseObject}.passthrough()`, false, true)
   }
 
   const additionalExpr = getZodExprFromSchema(
@@ -1237,7 +1139,7 @@ function buildZodObjectExpr(
     currentSchemaName
   )
 
-  return zodBuild(`${baseObject}.catchall(${additionalExpr.code})`, false)
+  return zodBuild(`${baseObject}.catchall(${additionalExpr.code})`, false, true)
 }
 
 export function buildZodObject(

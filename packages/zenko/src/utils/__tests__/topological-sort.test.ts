@@ -189,6 +189,18 @@ describe("extractDependencies", () => {
     expect(deps).toContain("Extra")
   })
 
+  test("selects mapped subtypes even when the base validator does not use them", () => {
+    const schema = {
+      type: "object",
+      discriminator: {
+        propertyName: "kind",
+        mapping: { cat: "#/components/schemas/Cat" },
+      },
+    }
+    expect(extractDependencies(schema)).toEqual(["Cat"])
+    expect(extractDependencies(schema, "validator")).toEqual([])
+  })
+
   test("should handle no dependencies", () => {
     const schema = {
       type: "object",
