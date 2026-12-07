@@ -229,6 +229,41 @@ describe("createTreatyClient (operations + metadata)", () => {
       subtype: "parse",
     })
   })
+  test("parses +json media types as JSON (#100)", async () => {
+    const fetchMock = mock<typeof fetch>()
+    for (const [status, contentType, body] of [
+      [404, "application/problem+json; charset=utf-8", { message: "missing" }],
+      [200, "application/vnd.api+json", { id: 42, name: "Neko" }],
+      [200, "Application/JSON", { id: 7, name: "Tama" }],
+    ] as const) {
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { "Content-Type": contentType },
+        })
+      )
+    }
+    const client = createTreatyClient({
+      baseUrl: "https://api.test.com",
+      operations: { showPetById },
+      operationMetadata,
+      options: { fetch: fetchMock as unknown as typeof fetch },
+    })
+    const call = () => client.showPetById({ params: { petId: "42" } })
+    expect(await call()).toMatchObject({
+      kind: "error",
+      specStatus: 404,
+      error: { message: "missing" },
+    })
+    expect(await call()).toMatchObject({
+      kind: "success",
+      data: { id: 42, name: "Neko" },
+    })
+    expect(await call()).toMatchObject({
+      kind: "success",
+      data: { id: 7, name: "Tama" },
+    })
+  })
 })
 
 describe("createTreatyClient (operations) — branch coverage", () => {
@@ -444,6 +479,27 @@ describe("createTreatyClient (route tree) — error & parse branches", () => {
     expect(result).toMatchObject({
       kind: "unexpectedError",
       subtype: "parse",
+    })
+  })
+
+  test("parses +json error bodies on the route-tree client (#100)", async () => {
+    const fetchMock = mock<typeof fetch>()
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ title: "Unauthorized" }), {
+        status: 401,
+        headers: { "Content-Type": "application/problem+json" },
+      })
+    )
+    const client = createTreatyClient({
+      baseUrl: "https://api.test.com",
+      routes,
+      fetch: fetchMock as unknown as typeof fetch,
+    })
+    const result = await client.api.get()
+    expect(result).toMatchObject({
+      kind: "error",
+      status: 401,
+      error: { title: "Unauthorized" },
     })
   })
 
