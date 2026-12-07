@@ -13,8 +13,36 @@ export type SchemaOptions = {
   openEnumPrefix: string
   /** Named schemas already emitted with an outer `.nullable()`. */
   nullableSchemas?: Set<string>
-  /** Named schemas whose validator accepts null. */
-  nullAcceptingSchemas?: Set<string>
+  /** Known null acceptance for named validators already emitted. */
+  schemaNullAcceptance?: Map<string, boolean>
+}
+
+// Unresolved references and validators selected at runtime have unknown acceptance.
+type NullAcceptance = boolean | undefined
+type ZodBuild = { code: string; acceptsNull: NullAcceptance }
+
+function zodBuild(code: string, acceptsNull: NullAcceptance): ZodBuild {
+  return { code, acceptsNull }
+}
+
+const ZOD_UNKNOWN = zodBuild("z.unknown()", true)
+const ZOD_ANY = zodBuild("z.any()", true)
+
+function intersectionAcceptsNull(values: NullAcceptance[]): NullAcceptance {
+  if (values.includes(false)) return false
+  return values.includes(undefined) ? undefined : true
+}
+
+function unionAcceptsNull(parts: ZodBuild[]): NullAcceptance {
+  if (parts.some((part) => part.acceptsNull === true)) return true
+  return parts.every((part) => part.acceptsNull === false) ? false : undefined
+}
+
+function isNullableBuild(build: ZodBuild, options: SchemaOptions): boolean {
+  return (
+    build.code.endsWith(".nullable()") ||
+    options.nullableSchemas?.has(build.code) === true
+  )
 }
 
 /**
@@ -94,85 +122,32 @@ export function generateZodSchema(
         ? `z.union([\n  z.enum(${knownName}),\n  ${unknownString},\n${members.map((member) => `  ${member},\n`).join("")}])`
         : `z.enum(${knownName}).or(\n  ${unknownString}\n)`
     const acceptsNull = isNullableSchema(schema) || enumValues.includes(null)
-    const zodType = acceptsNull ? `${openEnum}.nullable()` : openEnum
-    recordNullability(name, zodType, options)
-    return `const ${knownName} = [${known}] as const;\nexport const ${name} = ${zodType};`
+    const openBuild = zodBuild(
+      acceptsNull ? `${openEnum}.nullable()` : openEnum,
+      acceptsNull
+    )
+    recordNullability(name, openBuild, options)
+    return `const ${knownName} = [${known}] as const;\nexport const ${name} = ${openBuild.code};`
   }
 
-  const zodType = applyNullable(
+  const build = applyNullableExpr(
     buildNamedZodType(name, schema, options, nameMap, schemaRegistry),
     schema,
     options
   )
-  recordNullability(name, zodType, options)
-  return `export const ${name} = ${zodType};`
+  recordNullability(name, build, options)
+  return `export const ${name} = ${build.code};`
 }
 
 function recordNullability(
   name: string,
-  zodType: string,
+  build: ZodBuild,
   options: SchemaOptions
 ) {
-  if (isNullableOutput(zodType, options)) options.nullableSchemas?.add(name)
-  if (acceptsNullOutput(zodType, options)) {
-    options.nullAcceptingSchemas?.add(name)
+  if (isNullableBuild(build, options)) options.nullableSchemas?.add(name)
+  if (build.acceptsNull !== undefined) {
+    options.schemaNullAcceptance?.set(name, build.acceptsNull)
   }
-}
-
-/** Whether generated code is a ZodNullable at its outer layer. */
-function isNullableOutput(zodType: string, options: SchemaOptions): boolean {
-  return (
-    zodType.endsWith(".nullable()") ||
-    options.nullableSchemas?.has(zodType) === true
-  )
-}
-
-/** Whether generated code accepts null at its top level. */
-function acceptsNullOutput(zodType: string, options: SchemaOptions): boolean {
-  if (
-    isNullableOutput(zodType, options) ||
-    options.nullAcceptingSchemas?.has(zodType) === true ||
-    zodType === "z.null()" ||
-    zodType === "z.literal(null)" ||
-    zodType === "z.unknown()" ||
-    zodType === "z.any()"
-  ) {
-    return true
-  }
-  return (
-    unionMembers(zodType)?.some((member) =>
-      acceptsNullOutput(member, options)
-    ) ?? false
-  )
-}
-
-/** The member expressions of generated code that is one `z.union([...])`. */
-function unionMembers(zodType: string): string[] | undefined {
-  const prefix = "z.union(["
-  if (!zodType.startsWith(prefix) || !zodType.endsWith("])")) return undefined
-  const members: string[] = []
-  let depth = 0
-  let start = prefix.length
-  let quote: string | undefined
-  for (let i = start; i < zodType.length - 2; i++) {
-    const char = zodType[i]
-    if (quote) {
-      if (char === "\\") i++
-      else if (char === quote) quote = undefined
-    } else if (char === '"' || char === "`") {
-      quote = char
-    } else if ("([{".includes(char!)) {
-      depth++
-    } else if (")]}".includes(char!)) {
-      if (--depth < 0) return undefined
-    } else if (char === "," && depth === 0) {
-      members.push(zodType.slice(start, i).trim())
-      start = i + 1
-    }
-  }
-  if (depth !== 0 || quote) return undefined
-  members.push(zodType.slice(start, -2).trim())
-  return members
 }
 
 function buildNamedZodType(
@@ -181,9 +156,9 @@ function buildNamedZodType(
   options: SchemaOptions,
   nameMap?: Map<string, string>,
   schemaRegistry?: Record<string, unknown>
-): string {
+): ZodBuild {
   if (Array.isArray(schema.enum)) {
-    return buildEnum(schema.enum)
+    return zodBuild(buildEnum(schema.enum), schema.enum.includes(null))
   }
 
   if (schema.allOf && Array.isArray(schema.allOf)) {
@@ -191,11 +166,11 @@ function buildNamedZodType(
   }
 
   if (schema.type === "object" || schema.properties) {
-    return buildZodObject(schema, options, nameMap, schemaRegistry, name)
+    return buildZodObjectExpr(schema, options, nameMap, schemaRegistry, name)
   }
   if (schema.type === "array") {
     const itemSchema = schema.items ?? { type: "unknown" }
-    const itemType = getZodTypeFromSchema(
+    const itemExpr = getZodExprFromSchema(
       itemSchema,
       options,
       nameMap,
@@ -207,13 +182,13 @@ function buildNamedZodType(
       schema.minItems !== undefined ||
       schema.maxItems !== undefined ||
       schema.uniqueItems === true
-    const builder = applyStrictArrayBounds(
+    const code = applyStrictArrayBounds(
       schema,
-      `z.array(${itemType})`,
+      `z.array(${itemExpr.code})`,
       itemSchema,
       enforceBounds
     )
-    return builder
+    return zodBuild(code, false)
   }
 
   return buildZodType(schema, options, nameMap, schemaRegistry, name, name)
@@ -375,11 +350,11 @@ function buildAllOf(
   schemaRegistry?: Record<string, unknown>,
   currentSchemaName?: string,
   ownName?: string
-): string {
+): ZodBuild {
   const parts = buildAllOfSchemas(schema)
   const mergedRequired = getMergedRequiredFromAllOfParts(parts, schemaRegistry)
-  const toZod = (part: any) =>
-    getZodTypeFromSchema(
+  const toExpr = (part: any) =>
+    getZodExprFromSchema(
       part,
       options,
       nameMap,
@@ -391,39 +366,59 @@ function buildAllOf(
   const ownNullable = isNullableSchema(schema)
 
   const [onlyPart] = parts
-  if (parts.length === 0) return "z.object({})"
+  if (parts.length === 0) return zodBuild("z.object({})", false)
   if (parts.length === 1) {
-    const zodType = toZod(onlyPart)
-    return ownNullable && mayBeNullable(onlyPart, schemaRegistry)
-      ? `${STRIP_NULLABLE}(${zodType})`
-      : zodType
+    const expr = toExpr(onlyPart)
+    if (ownNullable && mayBeNullable(onlyPart, schemaRegistry)) {
+      return zodBuild(`${STRIP_NULLABLE}(${expr.code})`, expr.acceptsNull)
+    }
+    return expr
   }
 
   if (!isMergeableAllOf(parts, schemaRegistry)) {
-    const [first, ...rest] = parts.map(toZod)
-    return `${first}${rest.map((part) => `.and(${part})`).join("")}`
+    const exprs = parts.map(toExpr)
+    const [first, ...rest] = exprs
+    const code = `${first!.code}${rest.map((part) => `.and(${part.code})`).join("")}`
+    return zodBuild(
+      code,
+      intersectionAcceptsNull(exprs.map((part) => part.acceptsNull))
+    )
   }
 
-  const [first, ...rest] = parts.map((part) =>
-    mayBeNullable(part, schemaRegistry)
-      ? `${STRIP_NULLABLE}(${toZod(part)})`
-      : toZod(part)
-  )
+  const [first, ...rest] = parts.map((part) => {
+    const { code } = toExpr(part)
+    return mayBeNullable(part, schemaRegistry)
+      ? `${STRIP_NULLABLE}(${code})`
+      : code
+  })
   const merged = `${first}${rest.map((part) => `.merge(${part})`).join("")}`
   const allNullable = parts.every((part) =>
     generatesNullable(part, schemaRegistry)
   )
-  return allNullable && !ownNullable ? `${merged}.nullable()` : merged
+  if (allNullable && !ownNullable) {
+    return zodBuild(`${merged}.nullable()`, true)
+  }
+  return zodBuild(merged, false)
 }
 
-function applyNullable(
-  zodType: string,
+function applyNullableExpr(
+  build: ZodBuild,
   schema: any,
   options: SchemaOptions
-): string {
-  return isNullableSchema(schema) && !isNullableOutput(zodType, options)
-    ? `${zodType}.nullable()`
-    : zodType
+): ZodBuild {
+  if (isNullableSchema(schema) && !isNullableBuild(build, options)) {
+    return zodBuild(`${build.code}.nullable()`, true)
+  }
+  return build
+}
+
+function unionExprs(exprs: ZodBuild[]): ZodBuild {
+  if (exprs.length === 0) return ZOD_UNKNOWN
+  if (exprs.length === 1) return exprs[0] ?? ZOD_UNKNOWN
+  return zodBuild(
+    `z.union([${exprs.map((part) => part.code).join(", ")}])`,
+    unionAcceptsNull(exprs)
+  )
 }
 
 function buildZodUnion(
@@ -432,9 +427,9 @@ function buildZodUnion(
   nameMap?: Map<string, string>,
   schemaRegistry?: Record<string, unknown>,
   currentSchemaName?: string
-): string {
+): ZodBuild {
   const unionParts = schemas.map((part) =>
-    getZodTypeFromSchema(
+    getZodExprFromSchema(
       part,
       options,
       nameMap,
@@ -442,10 +437,7 @@ function buildZodUnion(
       currentSchemaName
     )
   )
-
-  if (unionParts.length === 0) return "z.unknown()"
-  if (unionParts.length === 1) return unionParts[0] ?? "z.unknown()"
-  return `z.union([${unionParts.join(", ")}])`
+  return unionExprs(unionParts)
 }
 
 function isPrimitiveConstValue(
@@ -826,7 +818,7 @@ function buildZodDiscriminatedUnion(
   schemaRegistry?: Record<string, unknown>,
   currentSchemaName?: string,
   mapping?: Map<string, DiscriminatorMappingEntry>
-): string {
+): ZodBuild {
   const { schemas: mappedSchemas, hasUnmapped } = applyDiscriminatorMapping(
     schemas,
     discriminator,
@@ -834,7 +826,7 @@ function buildZodDiscriminatedUnion(
     schemaRegistry
   )
   const unionParts = mappedSchemas.map((part) =>
-    getZodTypeFromSchema(
+    getZodExprFromSchema(
       part,
       options,
       nameMap,
@@ -843,13 +835,40 @@ function buildZodDiscriminatedUnion(
     )
   )
 
-  if (unionParts.length === 0) return "z.unknown()"
-  if (unionParts.length === 1) return unionParts[0] ?? "z.unknown()"
+  if (unionParts.length === 0) return ZOD_UNKNOWN
+  if (unionParts.length === 1) return unionParts[0] ?? ZOD_UNKNOWN
   // z.discriminatedUnion only accepts object options, not intersections.
   if (hasUnmapped || !isMergeableAllOf(mappedSchemas, schemaRegistry)) {
-    return `z.union([${unionParts.join(", ")}])`
+    return unionExprs(unionParts)
   }
-  return `z.discriminatedUnion(${JSON.stringify(discriminator)}, [${unionParts.join(", ")}])`
+  return zodBuild(
+    `z.discriminatedUnion(${JSON.stringify(discriminator)}, [${unionParts.map((part) => part.code).join(", ")}])`,
+    false
+  )
+}
+
+function getZodExprFromSchema(
+  schema: any,
+  options: SchemaOptions,
+  nameMap?: Map<string, string>,
+  schemaRegistry?: Record<string, unknown>,
+  currentSchemaName?: string,
+  ownName?: string,
+  allOfRequired?: Set<string>
+): ZodBuild {
+  return applyNullableExpr(
+    buildZodType(
+      schema,
+      options,
+      nameMap,
+      schemaRegistry,
+      currentSchemaName,
+      ownName,
+      allOfRequired
+    ),
+    schema,
+    options
+  )
 }
 
 /**
@@ -865,19 +884,15 @@ export function getZodTypeFromSchema(
   ownName?: string,
   allOfRequired?: Set<string>
 ): string {
-  return applyNullable(
-    buildZodType(
-      schema,
-      options,
-      nameMap,
-      schemaRegistry,
-      currentSchemaName,
-      ownName,
-      allOfRequired
-    ),
+  return getZodExprFromSchema(
     schema,
-    options
-  )
+    options,
+    nameMap,
+    schemaRegistry,
+    currentSchemaName,
+    ownName,
+    allOfRequired
+  ).code
 }
 
 function buildZodType(
@@ -888,10 +903,11 @@ function buildZodType(
   currentSchemaName?: string,
   ownName?: string,
   allOfRequired?: Set<string>
-): string {
+): ZodBuild {
   if (schema.$ref) {
     const refName = extractRefName(schema.$ref)
     const resolvedName = nameMap?.get(refName) || refName
+    const acceptsNull = options.schemaNullAcceptance?.get(resolvedName)
     if (
       currentSchemaName &&
       (resolvedName === currentSchemaName ||
@@ -903,13 +919,16 @@ function buildZodType(
         ))
     ) {
       // Add explicit type annotation to prevent 'any' type inference with circular refs
-      return `z.lazy((): z.ZodType => ${resolvedName})`
+      return zodBuild(`z.lazy((): z.ZodType => ${resolvedName})`, acceptsNull)
     }
-    return resolvedName
+    return zodBuild(resolvedName, acceptsNull)
   }
 
   if (schema.const !== undefined && isPrimitiveConstValue(schema.const)) {
-    return `z.literal(${JSON.stringify(schema.const)})`
+    return zodBuild(
+      `z.literal(${JSON.stringify(schema.const)})`,
+      schema.const === null
+    )
   }
 
   if (Array.isArray(schema.enum)) {
@@ -921,9 +940,12 @@ function buildZodType(
         (Array.isArray(member) && member.every(isPrimitiveConstValue))
           ? member
           : legacyEnumString(member)
-      return `z.literal(${JSON.stringify(literal)})`
+      return zodBuild(
+        `z.literal(${JSON.stringify(literal)})`,
+        Array.isArray(literal) ? literal.includes(null) : literal === null
+      )
     }
-    return buildEnum(schema.enum)
+    return zodBuild(buildEnum(schema.enum), schema.enum.includes(null))
   }
 
   if (schema.not) {
@@ -932,26 +954,35 @@ function buildZodType(
     const baseSchema = { ...schema }
     delete baseSchema.not
     delete baseSchema.nullable
-    const baseType = hasMeaningfulSchemaKeys(baseSchema)
-      ? getZodTypeFromSchema(
+    const baseExpr = hasMeaningfulSchemaKeys(baseSchema)
+      ? getZodExprFromSchema(
           baseSchema,
           options,
           nameMap,
           schemaRegistry,
           currentSchemaName
         )
-      : "z.any()"
+      : ZOD_ANY
     if (notSchema?.type === "string" && notSchema.maxLength === 0) {
-      return `${baseType}.refine((value) => typeof value !== "string" || value.length > 0, { message: "Value must not be empty" })`
+      return zodBuild(
+        `${baseExpr.code}.refine((value) => typeof value !== "string" || value.length > 0, { message: "Value must not be empty" })`,
+        baseExpr.acceptsNull
+      )
     }
-    const notType = getZodTypeFromSchema(
+    const notExpr = getZodExprFromSchema(
       notSchema,
       options,
       nameMap,
       schemaRegistry,
       currentSchemaName
     )
-    return `${baseType}.refine((value) => !${notType}.safeParse(value).success, { message: "Value must not match schema" })`
+    return zodBuild(
+      `${baseExpr.code}.refine((value) => !${notExpr.code}.safeParse(value).success, { message: "Value must not match schema" })`,
+      intersectionAcceptsNull([
+        baseExpr.acceptsNull,
+        notExpr.acceptsNull === undefined ? undefined : !notExpr.acceptsNull,
+      ])
+    )
   }
 
   if (schema.allOf && Array.isArray(schema.allOf)) {
@@ -999,7 +1030,7 @@ function buildZodType(
 
   // Check for object with properties (including those without explicit type)
   if (schema.type === "object" || schema.properties || schema.allOf) {
-    return buildZodObject(
+    return buildZodObjectExpr(
       schema,
       options,
       nameMap,
@@ -1010,9 +1041,9 @@ function buildZodType(
   }
 
   if (Array.isArray(schema.type)) {
-    if (schema.type.length === 0) return "z.unknown()"
+    if (schema.type.length === 0) return ZOD_UNKNOWN
     if (schema.type.length === 1) {
-      return getZodTypeFromSchema(
+      return getZodExprFromSchema(
         { ...schema, type: schema.type[0] },
         options,
         nameMap,
@@ -1023,7 +1054,7 @@ function buildZodType(
       )
     }
     const unionParts = schema.type.map((memberType: string) =>
-      getZodTypeFromSchema(
+      getZodExprFromSchema(
         { ...schema, type: memberType, nullable: false },
         options,
         nameMap,
@@ -1033,17 +1064,20 @@ function buildZodType(
         allOfRequired
       )
     )
-    return `z.union([${unionParts.join(", ")}])`
+    return unionExprs(unionParts)
   }
 
   switch (schema.type) {
     case "string":
-      return buildString(schema, options, ownName)
+      return zodBuild(
+        buildString(schema, options, ownName),
+        schema.format === "binary" ? undefined : false
+      )
     case "boolean":
-      return "z.boolean()"
+      return zodBuild("z.boolean()", false)
     case "array": {
       const itemSchema = schema.items ?? { type: "unknown" }
-      const itemType = getZodTypeFromSchema(
+      const itemExpr = getZodExprFromSchema(
         itemSchema,
         options,
         nameMap,
@@ -1055,21 +1089,22 @@ function buildZodType(
         schema.minItems !== undefined ||
         schema.maxItems !== undefined ||
         schema.uniqueItems === true
-      return applyStrictArrayBounds(
+      const code = applyStrictArrayBounds(
         schema,
-        `z.array(${itemType})`,
+        `z.array(${itemExpr.code})`,
         itemSchema,
         enforceBounds
       )
+      return zodBuild(code, false)
     }
     case "null":
-      return "z.null()"
+      return zodBuild("z.null()", true)
     case "number":
-      return buildNumber(schema, options)
+      return zodBuild(buildNumber(schema, options), false)
     case "integer":
-      return buildInteger(schema, options)
+      return zodBuild(buildInteger(schema, options), false)
     default:
-      return "z.unknown()"
+      return ZOD_UNKNOWN
   }
 }
 
@@ -1123,14 +1158,14 @@ function getDiscriminatorRequiredProperties(
  * @param nameMap - Optional map translating referenced schema names to target type names.
  * @returns A string containing the Zod object schema expression (for example: `z.object({...})`).
  */
-export function buildZodObject(
+function buildZodObjectExpr(
   schema: any,
   options: SchemaOptions,
   nameMap?: Map<string, string>,
   schemaRegistry?: Record<string, unknown>,
   currentSchemaName?: string,
   allOfRequired?: Set<string>
-): string {
+): ZodBuild {
   const properties: string[] = []
   const discriminatorRequiredProperties = getDiscriminatorRequiredProperties(
     schemaRegistry,
@@ -1148,13 +1183,14 @@ export function buildZodObject(
     const isRequired =
       requiredProps.has(propName) ||
       discriminatorRequiredProperties.has(propName)
-    const baseType = getZodTypeFromSchema(
+    const baseExpr = getZodExprFromSchema(
       propSchema as any,
       options,
       nameMap,
       schemaRegistry,
       currentSchemaName
     )
+    const baseType = baseExpr.code
     // Only apply .default() to non-required properties with "optional" or
     // "nullish" optionalType. When optionalType is "nullable", the field must
     // be present (but may be null), so .default() would break those semantics
@@ -1162,15 +1198,14 @@ export function buildZodObject(
     const withOptional = applyOptionalModifier(
       baseType,
       options.optionalType,
-      isNullableOutput(baseType, options)
+      isNullableBuild(baseExpr, options)
     )
     const withDefault =
       options.optionalType !== "nullable"
         ? applyDefaultModifier(
             withOptional,
             propSchema as any,
-            options.optionalType === "nullish" ||
-              acceptsNullOutput(baseType, options)
+            options.optionalType === "nullish" || baseExpr.acceptsNull === true
           )
         : withOptional
     const finalType = isRequired ? baseType : withDefault
@@ -1183,18 +1218,18 @@ export function buildZodObject(
       : `z.object({\n${properties.join("\n")}\n})`
 
   if (schema.additionalProperties === undefined) {
-    return baseObject
+    return zodBuild(baseObject, false)
   }
 
   if (schema.additionalProperties === false) {
-    return `${baseObject}.strict()`
+    return zodBuild(`${baseObject}.strict()`, false)
   }
 
   if (schema.additionalProperties === true) {
-    return `${baseObject}.passthrough()`
+    return zodBuild(`${baseObject}.passthrough()`, false)
   }
 
-  const additionalType = getZodTypeFromSchema(
+  const additionalExpr = getZodExprFromSchema(
     schema.additionalProperties,
     options,
     nameMap,
@@ -1202,7 +1237,25 @@ export function buildZodObject(
     currentSchemaName
   )
 
-  return `${baseObject}.catchall(${additionalType})`
+  return zodBuild(`${baseObject}.catchall(${additionalExpr.code})`, false)
+}
+
+export function buildZodObject(
+  schema: any,
+  options: SchemaOptions,
+  nameMap?: Map<string, string>,
+  schemaRegistry?: Record<string, unknown>,
+  currentSchemaName?: string,
+  allOfRequired?: Set<string>
+): string {
+  return buildZodObjectExpr(
+    schema,
+    options,
+    nameMap,
+    schemaRegistry,
+    currentSchemaName,
+    allOfRequired
+  ).code
 }
 
 /**
@@ -1284,24 +1337,18 @@ export function buildString(
  *
  * @param zodType - The Zod type expression to modify (as a string)
  * @param schema - The OpenAPI schema object that may contain a `default` value
- * @param nullable - Whether `zodType` accepts null
+ * @param acceptsNull - Whether `zodType` accepts null
  * @returns The original `zodType` with `.default(<value>)` appended if `schema.default` is defined and valid, otherwise the unmodified `zodType`
  */
 function applyDefaultModifier(
   zodType: string,
   schema: any,
-  nullable: boolean
+  acceptsNull: boolean
 ): string {
   if (!schema || schema.default === undefined) return zodType
 
-  if (schema.default === null) {
-    const acceptsNull =
-      nullable ||
-      schema.type === "null" ||
-      (Array.isArray(schema.type) && schema.type.includes("null"))
-    if (!acceptsNull) {
-      return zodType
-    }
+  if (schema.default === null && !acceptsNull) {
+    return zodType
   }
 
   return `${zodType}.default(${JSON.stringify(schema.default)})`
