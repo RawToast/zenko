@@ -1252,6 +1252,44 @@ describe("inline specs", () => {
     expect(parses(Choice, { count: 1 })).toBe(false)
   })
 
+  test("a discriminator requires only the option's own property", async () => {
+    const kind = { kind: { type: "string" } }
+    const nested = { type: "object", properties: kind }
+    const file = generateInline("nested-discriminator", {
+      Text: {
+        type: "object",
+        properties: {
+          ...kind,
+          details: nested,
+          items: { type: "array", items: nested },
+          extra: { type: "object", additionalProperties: nested },
+        },
+      },
+      Image: {
+        allOf: [nested, { type: "object", properties: { meta: nested } }],
+      },
+      Mixed: {
+        anyOf: [{ type: "object", properties: { ...kind, inner: nested } }],
+      },
+      Choice: {
+        oneOf: ["Text", "Image", "Mixed"].map((name) => ({
+          $ref: `#/components/schemas/${name}`,
+        })),
+        discriminator: { propertyName: "kind" },
+      },
+    })
+    expectTypecheck(file)
+    const { Text, Image, Mixed, Choice } = await load(file)
+    const text = { kind: "t", details: {}, items: [{}], extra: { x: {} } }
+    expect(parses(Text, text)).toBe(true)
+    expect(parses(Text, { details: {} })).toBe(false)
+    expect(parses(Image, { kind: "i", meta: {} })).toBe(true)
+    expect(parses(Image, { meta: {} })).toBe(false)
+    expect(parses(Mixed, { kind: "m", inner: {} })).toBe(true)
+    expect(parses(Mixed, { inner: {} })).toBe(false)
+    expect(parses(Choice, text)).toBe(true)
+  })
+
   for (const optionalType of ["nullable", "nullish"] as const) {
     test(`optional nullable fields keep one nullable layer (${optionalType})`, async () => {
       const file = generateInline(
