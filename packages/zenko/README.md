@@ -305,12 +305,14 @@ declared. Update imports of generated names such as `CreateThingResponse` to
 the status-specific name; the old name is no longer emitted. Schemas referenced
 through `$ref` keep their component names.
 
-An operation's `response` uses the preferred success response: `200`, then
-`201`, then `204`, then the first available success response.
-`operationMetadata.successResponses` records the generated schema name or type
-expression for each status, including `undefined` for an empty response.
-Treaty currently validates all success bodies with the operation's
-single `response` validator; it does not select a validator by status.
+An operation's `response` uses the preferred entry from
+`operationMetadata.successResponses`: `200`, then `201`, then `204`, then the
+first remaining recorded status. `operationMetadata.successResponses` records
+the schema name or inferred type for each `2xx` response with content, plus
+`"undefined"` for empty `204` and `3xx` responses (empty `2xx` responses other
+than `204`, such as an empty `200` or `201`, are omitted). Treaty currently
+validates all success bodies with the operation's single `response` validator;
+it does not select a validator by status.
 
 ```typescript
 // Operation Objects
