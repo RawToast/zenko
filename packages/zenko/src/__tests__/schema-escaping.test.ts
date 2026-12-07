@@ -1328,6 +1328,33 @@ describe("inline specs", () => {
     expect(parses(Wrapper, {})).toBe(true)
   })
 
+  test("a component built as an object keeps its required list next to a $ref", async () => {
+    const x = { x: { type: "string" } }
+    const file = generateInline(
+      "ref-sibling-object",
+      {
+        Base: { type: "object", properties: x },
+        Alias: {
+          $ref: "#/components/schemas/Base",
+          properties: x,
+          required: ["x"],
+        },
+        Wrapper: {
+          allOf: [
+            { $ref: "#/components/schemas/Alias" },
+            { type: "object", properties: x },
+          ],
+        },
+      },
+      "3.1.0"
+    )
+    expectTypecheck(file)
+    const { Alias, Wrapper } = await load(file)
+    expect(parses(Alias, {})).toBe(false)
+    expect(parses(Wrapper, {})).toBe(false)
+    expect(parses(Wrapper, { x: "a" })).toBe(true)
+  })
+
   for (const optionalType of ["nullable", "nullish"] as const) {
     test(`optional nullable fields keep one nullable layer (${optionalType})`, async () => {
       const file = generateInline(

@@ -566,8 +566,14 @@ function getRequiredFromSchema(
     return []
   }
   visited.add(resolved)
-  // Zenko ignores keywords next to $ref, so follow the reference instead.
-  if (resolved.$ref) {
+  // A component with a $ref and no allOf or object keywords is emitted as the
+  // referenced schema, so its own required list does not apply.
+  if (
+    resolved.$ref &&
+    !Array.isArray(resolved.allOf) &&
+    resolved.type !== "object" &&
+    resolved.properties === undefined
+  ) {
     return getRequiredFromSchema(resolved, schemaRegistry, visited)
   }
 
