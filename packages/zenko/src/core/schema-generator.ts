@@ -1222,10 +1222,7 @@ function buildZodObjectExpr(
     currentSchemaName
   )
 
-  return zodBuild(
-    `${baseObject}.catchall(${additionalExpr.code})`,
-    additionalExpr.acceptsNull
-  )
+  return zodBuild(`${baseObject}.catchall(${additionalExpr.code})`, false)
 }
 
 export function buildZodObject(

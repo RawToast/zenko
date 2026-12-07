@@ -1351,6 +1351,69 @@ describe("applyDefaultModifier behavior", () => {
     expect(excludesNull).not.toContain(".default(null)")
   })
 
+  test("should NOT emit .default(null) for catchall objects whose extra keys accept null", () => {
+    const generatedTypes = new Set<string>()
+    const inlineCatchall = generateZodSchema(
+      "InlineCatchallBox",
+      {
+        type: "object",
+        properties: {
+          labels: {
+            type: "object",
+            additionalProperties: { type: "string", nullable: true },
+            default: null,
+          },
+          extras: {
+            type: "object",
+            additionalProperties: {},
+            default: null,
+          },
+        },
+      },
+      generatedTypes,
+      defaultOptions
+    )
+    expect(inlineCatchall).not.toContain(".default(null)")
+    expect(inlineCatchall).toContain(".catchall(")
+
+    const options: SchemaOptions = {
+      ...defaultOptions,
+      nullAcceptingSchemas: new Set(),
+    }
+    const schemaRegistry = {
+      StringMap: {
+        type: "object",
+        additionalProperties: { type: "string", nullable: true },
+      },
+      Wrapper: {
+        type: "object",
+        properties: {
+          labels: {
+            $ref: "#/components/schemas/StringMap",
+            default: null,
+          },
+        },
+      },
+    }
+    generateZodSchema(
+      "StringMap",
+      schemaRegistry.StringMap,
+      generatedTypes,
+      options,
+      undefined,
+      schemaRegistry
+    )
+    const namedCatchall = generateZodSchema(
+      "Wrapper",
+      schemaRegistry.Wrapper,
+      generatedTypes,
+      options,
+      undefined,
+      schemaRegistry
+    )
+    expect(namedCatchall).not.toContain(".default(null)")
+  })
+
   test("should emit non-null defaults normally", () => {
     const schemaRegistry = {
       Config: {
