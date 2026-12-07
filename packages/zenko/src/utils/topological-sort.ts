@@ -14,7 +14,7 @@ export function topologicalSort(schemas: Record<string, any>): string[] {
 
     // Find dependencies of this schema
     const schema = schemas[name]
-    const dependencies = extractDependencies(schema)
+    const dependencies = extractDependencies(schema, "validator")
 
     // Visit dependencies first
     for (const dep of dependencies) {
@@ -36,7 +36,27 @@ export function topologicalSort(schemas: Record<string, any>): string[] {
   return result
 }
 
-export function extractDependencies(schema: any): string[] {
+// A mapping on a base object names its subtypes for selection, but only
+// a discriminated oneOf emits references to the mapped validators.
+export function discriminatorMappingRefs(
+  schema: any,
+  scope: "selection" | "validator"
+): string[] {
+  if (
+    scope === "validator" &&
+    !(Array.isArray(schema.oneOf) && schema.discriminator?.propertyName)
+  ) {
+    return []
+  }
+  return Object.values(schema.discriminator?.mapping ?? {}).filter(
+    (ref): ref is string => typeof ref === "string"
+  )
+}
+
+export function extractDependencies(
+  schema: any,
+  scope: "selection" | "validator" = "selection"
+): string[] {
   const dependencies: string[] = []
 
   const traverse = (obj: any): void => {
@@ -51,14 +71,14 @@ export function extractDependencies(schema: any): string[] {
     if (Array.isArray(obj)) {
       obj.forEach(traverse)
     } else {
-      if (obj.mapping && typeof obj.mapping === "object") {
-        for (const value of Object.values(obj.mapping)) {
-          if (typeof value === "string") {
-            dependencies.push(extractRefName(value))
+      for (const [key, child] of Object.entries(obj)) {
+        if (key === "discriminator") {
+          for (const ref of discriminatorMappingRefs(obj, scope)) {
+            dependencies.push(extractRefName(ref))
           }
         }
+        traverse(child)
       }
-      Object.values(obj).forEach(traverse)
     }
   }
 
