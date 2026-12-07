@@ -293,6 +293,7 @@ describe("createTreatyClient (operations + metadata)", () => {
       'text/plain; profile="application/json"',
       "application/json-seq",
       "plain+json",
+      "/thing+json",
     ]) {
       fetchMock.mockResolvedValueOnce(
         new Response("{}", {

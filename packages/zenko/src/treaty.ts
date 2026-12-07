@@ -90,10 +90,9 @@ function buildQueryString(query: Record<string, unknown>): string {
  */
 function isJsonContentType(contentType: string): boolean {
   const mediaType = contentType.split(/[;,]/)[0]?.trim().toLowerCase() ?? ""
-  return (
-    mediaType === "application/json" ||
-    (mediaType.includes("/") && mediaType.endsWith("+json"))
-  )
+  const [type, subtype, ...rest] = mediaType.split("/")
+  if (!type || !subtype || rest.length > 0) return false
+  return mediaType === "application/json" || subtype.endsWith("+json")
 }
 
 async function readRawBody(response: Response): Promise<string> {
