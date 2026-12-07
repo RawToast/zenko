@@ -680,6 +680,51 @@ describe("inline specs", () => {
     expect(parses(Tree, { other: null })).toBe(false)
   })
 
+  test("not checks the input before the base schema strips keys", async () => {
+    const file = generateInline(
+      "not-original-input",
+      {
+        Holder: {
+          type: "object",
+          properties: {
+            nonEmpty: { type: "object", not: { enum: [{}] } },
+            noA: {
+              type: "object",
+              not: {
+                type: "object",
+                properties: { a: { type: "string" } },
+                required: ["a"],
+              },
+            },
+            word: { type: "string", not: { enum: ["banned"] } },
+          },
+        },
+      },
+      "3.1.0"
+    )
+    fs.appendFileSync(
+      file,
+      [
+        "",
+        'export const input: z.input<typeof Holder> = { nonEmpty: {}, word: "ok" };',
+        "// @ts-expect-error the input type is still the base schema's",
+        "export const wrong: z.input<typeof Holder> = { word: 1 };",
+        "",
+      ].join("\n")
+    )
+    expectTypecheck(file)
+    const { Holder } = await load(file)
+    expect(Holder?.safeParse({ nonEmpty: { a: 1 } })).toEqual({
+      success: true,
+      data: { nonEmpty: {} },
+    })
+    expect(parses(Holder, { nonEmpty: {} })).toBe(false)
+    expect(parses(Holder, { noA: { a: "x" } })).toBe(false)
+    expect(parses(Holder, { noA: { b: 1 } })).toBe(true)
+    expect(parses(Holder, { word: "banned" })).toBe(false)
+    expect(parses(Holder, { word: "ok" })).toBe(true)
+  })
+
   test("binary null defaults are safe with and without Blob", () => {
     const binary = { $ref: "#/components/schemas/Binary" }
     const file = generateInline("binary-defaults", {
