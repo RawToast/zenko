@@ -298,6 +298,20 @@ export const paths = {
 
 ### 3. Operation Objects & Types
 
+In 0.3.0, inline success response schemas and their inferred types include the
+HTTP status in their names, such as `CreateThingResponse200` and
+`CreateThingResponse201`. This also applies when only one success response is
+declared. Update imports of generated names such as `CreateThingResponse` to
+the status-specific name; the old name is no longer emitted. Schemas referenced
+through `$ref` keep their component names.
+
+An operation's `response` uses the preferred success response: `200`, then
+`201`, then `204`, then the first available success response.
+`operationMetadata.successResponses` records the generated schema name or type
+expression for each status, including `undefined` for an empty response.
+Treaty currently validates all success bodies with the operation's
+single `response` validator; it does not select a validator by status.
+
 ```typescript
 // Operation Objects
 export const authenticateUser = {

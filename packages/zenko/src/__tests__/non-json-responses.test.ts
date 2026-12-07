@@ -22,21 +22,23 @@ describe("Non-JSON Responses", () => {
     // exportUsersCsv returns text/csv
     expect(result).toContain("export const exportUsersCsv:")
     expect(result).toContain(
-      "export const ExportUsersCsvResponse = z.string();"
+      "export const ExportUsersCsvResponse200 = z.string();"
     )
   })
 
   test("handles application/xml content type", () => {
     // exportDataXml returns application/xml
     expect(result).toContain("export const exportDataXml:")
-    expect(result).toContain("export const ExportDataXmlResponse = z.string();")
+    expect(result).toContain(
+      "export const ExportDataXmlResponse200 = z.string();"
+    )
   })
 
   test("handles application/octet-stream (binary)", () => {
     // downloadFile returns application/octet-stream
     expect(result).toContain("export const downloadFile:")
     expect(result).toContain(
-      'export const DownloadFileResponse = (typeof Blob === "undefined" ? z.unknown() : z.instanceof(Blob));'
+      'export const DownloadFileResponse200 = (typeof Blob === "undefined" ? z.unknown() : z.instanceof(Blob));'
     )
     expect(result).toContain('typeof Blob === "undefined"')
     expect(result).toContain("z.instanceof(Blob)")
@@ -46,7 +48,7 @@ describe("Non-JSON Responses", () => {
     // getDocumentPdf returns application/pdf
     expect(result).toContain("export const getDocumentPdf:")
     expect(result).toContain(
-      'export const GetDocumentPdfResponse = (typeof Blob === "undefined" ? z.unknown() : z.instanceof(Blob));'
+      'export const GetDocumentPdfResponse200 = (typeof Blob === "undefined" ? z.unknown() : z.instanceof(Blob));'
     )
     expect(result).toContain('typeof Blob === "undefined"')
     expect(result).toContain("z.instanceof(Blob)")
@@ -56,7 +58,7 @@ describe("Non-JSON Responses", () => {
     // getImage can return image/png, image/jpeg, or image/webp
     expect(result).toContain("export const getImage:")
     expect(result).toContain(
-      'export const GetImageResponse = (typeof Blob === "undefined" ? z.unknown() : z.instanceof(Blob));'
+      'export const GetImageResponse200 = (typeof Blob === "undefined" ? z.unknown() : z.instanceof(Blob));'
     )
     expect(result).toContain('typeof Blob === "undefined"')
     expect(result).toContain("z.instanceof(Blob)")
@@ -66,13 +68,15 @@ describe("Non-JSON Responses", () => {
     // getLogs and getHealthText return text/plain
     expect(result).toContain("export const getLogs:")
     expect(result).toContain("export const getHealthText:")
-    expect(result).toContain("export const GetLogsResponse = z.string();")
+    expect(result).toContain("export const GetLogsResponse200 = z.string();")
   })
 
   test("handles text/event-stream for SSE", () => {
     // streamEvents returns text/event-stream
     expect(result).toContain("export const streamEvents:")
-    expect(result).toContain("export const StreamEventsResponse = z.string();")
+    expect(result).toContain(
+      "export const StreamEventsResponse200 = z.string();"
+    )
 
     // SSE streams could be typed as AsyncIterable or similar
   })
@@ -91,7 +95,7 @@ describe("Non-JSON Responses", () => {
     // downloadArchive returns application/zip
     expect(result).toContain("export const downloadArchive:")
     expect(result).toContain(
-      'export const DownloadArchiveResponse = (typeof Blob === "undefined" ? z.unknown() : z.instanceof(Blob));'
+      'export const DownloadArchiveResponse200 = (typeof Blob === "undefined" ? z.unknown() : z.instanceof(Blob));'
     )
     expect(result).toContain('typeof Blob === "undefined"')
     expect(result).toContain("z.instanceof(Blob)")
@@ -101,7 +105,7 @@ describe("Non-JSON Responses", () => {
     // getMarkdownDoc returns text/markdown
     expect(result).toContain("export const getMarkdownDoc:")
     expect(result).toContain(
-      "export const GetMarkdownDocResponse = z.string();"
+      "export const GetMarkdownDocResponse200 = z.string();"
     )
 
     // Markdown should be z.string()
@@ -110,7 +114,7 @@ describe("Non-JSON Responses", () => {
   test("handles RSS/Atom feed content types", () => {
     // getRssFeed can return RSS or Atom XML
     expect(result).toContain("export const getRssFeed:")
-    expect(result).toContain("export const GetRssFeedResponse = z.string();")
+    expect(result).toContain("export const GetRssFeedResponse200 = z.string();")
 
     // Should handle multiple XML-based formats
   })
@@ -127,14 +131,14 @@ describe("Non-JSON Responses", () => {
     // getHealthText returns enum [OK, DEGRADED]
     expect(result).toContain("export const getHealthText:")
     expect(result).toContain(
-      'export const GetHealthTextResponse = z.enum(["OK", "DEGRADED"]);'
+      'export const GetHealthTextResponse200 = z.enum(["OK", "DEGRADED"]);'
     )
   })
 
   test("handles binary format specification", () => {
     // Several endpoints use format: binary
     expect(result).toContain(
-      'export const DownloadFileResponse = (typeof Blob === "undefined" ? z.unknown() : z.instanceof(Blob));'
+      'export const DownloadFileResponse200 = (typeof Blob === "undefined" ? z.unknown() : z.instanceof(Blob));'
     )
     expect(result).toContain('typeof Blob === "undefined"')
     expect(result).toContain("z.instanceof(Blob)")
@@ -142,7 +146,9 @@ describe("Non-JSON Responses", () => {
 
   test("handles xml responses as strings", () => {
     // exportDataXml schema has xml metadata (name, wrapped)
-    expect(result).toContain("export const ExportDataXmlResponse = z.string();")
+    expect(result).toContain(
+      "export const ExportDataXmlResponse200 = z.string();"
+    )
   })
 
   test("generates all expected operation objects", () => {
@@ -184,12 +190,12 @@ describe("Non-JSON Responses", () => {
 
   test("fallback to string or unknown for unsupported content types", () => {
     // For content types that can't be properly typed in Zod
-    expect(result).toContain("export const GetRssFeedResponse = z.string();")
+    expect(result).toContain("export const GetRssFeedResponse200 = z.string();")
     expect(result).toContain(
-      "export const GetMarkdownDocResponse = z.string();"
+      "export const GetMarkdownDocResponse200 = z.string();"
     )
     expect(result).toContain(
-      'export const DownloadArchiveResponse = (typeof Blob === "undefined" ? z.unknown() : z.instanceof(Blob));'
+      'export const DownloadArchiveResponse200 = (typeof Blob === "undefined" ? z.unknown() : z.instanceof(Blob));'
     )
     expect(result).toContain('typeof Blob === "undefined"')
 

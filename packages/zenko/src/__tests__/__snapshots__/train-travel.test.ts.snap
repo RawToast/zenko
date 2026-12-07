@@ -225,54 +225,54 @@ export type NewBookingRequest = z.infer<typeof NewBookingRequest>;
 
 // Generated Response Types
 
-export const GetStationsResponse = WrapperCollection.and(z.object({
+export const GetStationsResponse200 = WrapperCollection.and(z.object({
   data: z.array(Station).optional(),
 })).and(z.object({
   links: LinksSelf.and(LinksPagination).optional(),
 }));
 
-export type GetStationsResponse = z.infer<typeof GetStationsResponse>;
+export type GetStationsResponse200 = z.infer<typeof GetStationsResponse200>;
 
-export const GetTripsResponse = WrapperCollection.and(z.object({
+export const GetTripsResponse200 = WrapperCollection.and(z.object({
   data: z.array(Trip.and(LinksOrigin).and(LinksDestination)).optional(),
 })).and(z.object({
   links: LinksSelf.and(LinksPagination).optional(),
 }));
 
-export type GetTripsResponse = z.infer<typeof GetTripsResponse>;
+export type GetTripsResponse200 = z.infer<typeof GetTripsResponse200>;
 
-export const GetBookingsResponse = WrapperCollection.and(z.object({
+export const GetBookingsResponse200 = WrapperCollection.and(z.object({
   data: z.array(Booking).optional(),
 })).and(z.object({
   links: LinksSelf.and(LinksPagination).optional(),
 }));
 
-export type GetBookingsResponse = z.infer<typeof GetBookingsResponse>;
+export type GetBookingsResponse200 = z.infer<typeof GetBookingsResponse200>;
 
-export const CreateBookingResponse = Booking.and(z.object({
+export const CreateBookingResponse201 = Booking.and(z.object({
   links: LinksSelf.optional(),
 }));
 
-export type CreateBookingResponse = z.infer<typeof CreateBookingResponse>;
+export type CreateBookingResponse201 = z.infer<typeof CreateBookingResponse201>;
 
-export const GetBookingResponse = Booking.and(z.object({
+export const GetBookingResponse200 = Booking.and(z.object({
   links: LinksSelf.optional(),
 }));
 
-export type GetBookingResponse = z.infer<typeof GetBookingResponse>;
+export type GetBookingResponse200 = z.infer<typeof GetBookingResponse200>;
 
-export const CreateBookingPaymentResponse = BookingPayment.and(z.object({
+export const CreateBookingPaymentResponse200 = BookingPayment.and(z.object({
   links: LinksBooking.optional(),
 }));
 
-export type CreateBookingPaymentResponse = z.infer<typeof CreateBookingPaymentResponse>;
+export type CreateBookingPaymentResponse200 = z.infer<typeof CreateBookingPaymentResponse200>;
 
 // Operation Types
 export type GetStationsOperation = OperationDefinition<
   "get",
   typeof paths.getStations,
   undefined,
-  typeof GetStationsResponse,
+  typeof GetStationsResponse200,
   undefined,
   OperationErrors<{ badRequest: typeof Problem; unauthorized: typeof Problem; forbidden: typeof Problem; tooManyRequests: typeof Problem; internalServerError: typeof Problem }>,
   readonly [{ readonly OAuth2: readonly ["read"] }]
@@ -282,7 +282,7 @@ export type GetTripsOperation = OperationDefinition<
   "get",
   typeof paths.getTrips,
   undefined,
-  typeof GetTripsResponse,
+  typeof GetTripsResponse200,
   undefined,
   OperationErrors<{ badRequest: typeof Problem; unauthorized: typeof Problem; forbidden: typeof Problem; tooManyRequests: typeof Problem; internalServerError: typeof Problem }>,
   readonly [{ readonly OAuth2: readonly ["read"] }]
@@ -292,7 +292,7 @@ export type GetBookingsOperation = OperationDefinition<
   "get",
   typeof paths.getBookings,
   undefined,
-  typeof GetBookingsResponse,
+  typeof GetBookingsResponse200,
   undefined,
   OperationErrors<{ badRequest: typeof Problem; unauthorized: typeof Problem; forbidden: typeof Problem; tooManyRequests: typeof Problem; internalServerError: typeof Problem }>,
   readonly [{ readonly OAuth2: readonly ["read"] }]
@@ -302,7 +302,7 @@ export type CreateBookingOperation = OperationDefinition<
   "post",
   typeof paths.createBooking,
   typeof Booking,
-  typeof CreateBookingResponse,
+  typeof CreateBookingResponse201,
   undefined,
   OperationErrors<{ badRequest: typeof Problem; unauthorized: typeof Problem; notFound: typeof Problem; conflict: typeof Problem; tooManyRequests: typeof Problem; internalServerError: typeof Problem }>,
   readonly [{ readonly OAuth2: readonly ["write"] }]
@@ -312,7 +312,7 @@ export type GetBookingOperation = OperationDefinition<
   "get",
   typeof paths.getBooking,
   undefined,
-  typeof GetBookingResponse,
+  typeof GetBookingResponse200,
   undefined,
   OperationErrors<{ badRequest: typeof Problem; unauthorized: typeof Problem; forbidden: typeof Problem; notFound: typeof Problem; tooManyRequests: typeof Problem; internalServerError: typeof Problem }>,
   readonly [{ readonly OAuth2: readonly ["read"] }]
@@ -332,7 +332,7 @@ export type CreateBookingPaymentOperation = OperationDefinition<
   "post",
   typeof paths.createBookingPayment,
   typeof BookingPayment,
-  typeof CreateBookingPaymentResponse,
+  typeof CreateBookingPaymentResponse200,
   undefined,
   OperationErrors<{ badRequest: typeof Problem; unauthorized: typeof Problem; forbidden: typeof Problem; tooManyRequests: typeof Problem; internalServerError: typeof Problem }>,
   readonly [{ readonly OAuth2: readonly ["read"] }]
@@ -342,7 +342,7 @@ export type CreateBookingPaymentOperation = OperationDefinition<
 export const getStations: GetStationsOperation = {
   method: "get",
   path: paths.getStations,
-  response: GetStationsResponse,
+  response: GetStationsResponse200,
   security: [{ OAuth2: ["read"] }],
     errors: {
       badRequest: Problem,
@@ -356,7 +356,7 @@ export const getStations: GetStationsOperation = {
 export const getTrips: GetTripsOperation = {
   method: "get",
   path: paths.getTrips,
-  response: GetTripsResponse,
+  response: GetTripsResponse200,
   security: [{ OAuth2: ["read"] }],
     errors: {
       badRequest: Problem,
@@ -370,7 +370,7 @@ export const getTrips: GetTripsOperation = {
 export const getBookings: GetBookingsOperation = {
   method: "get",
   path: paths.getBookings,
-  response: GetBookingsResponse,
+  response: GetBookingsResponse200,
   security: [{ OAuth2: ["read"] }],
     errors: {
       badRequest: Problem,
@@ -385,7 +385,7 @@ export const createBooking: CreateBookingOperation = {
   method: "post",
   path: paths.createBooking,
   request: Booking,
-  response: CreateBookingResponse,
+  response: CreateBookingResponse201,
   security: [{ OAuth2: ["write"] }],
     errors: {
       badRequest: Problem,
@@ -400,7 +400,7 @@ export const createBooking: CreateBookingOperation = {
 export const getBooking: GetBookingOperation = {
   method: "get",
   path: paths.getBooking,
-  response: GetBookingResponse,
+  response: GetBookingResponse200,
   security: [{ OAuth2: ["read"] }],
     errors: {
       badRequest: Problem,
@@ -431,7 +431,7 @@ export const createBookingPayment: CreateBookingPaymentOperation = {
   method: "post",
   path: paths.createBookingPayment,
   request: BookingPayment,
-  response: CreateBookingPaymentResponse,
+  response: CreateBookingPaymentResponse200,
   security: [{ OAuth2: ["read"] }],
     errors: {
       badRequest: Problem,
@@ -447,35 +447,35 @@ export const operationMetadata = {
   getStations: {
     method: "get",
     path: "/stations",
-    successResponses: {"200":"GetStationsStatus200"},
+    successResponses: {"200":"GetStationsResponse200"},
     errorResponses: {"400":"Problem","401":"Problem","403":"Problem","429":"Problem","500":"Problem"},
     errorStatusKeys: {"400":"badRequest","401":"unauthorized","403":"forbidden","429":"tooManyRequests","500":"internalServerError"},
   },
   getTrips: {
     method: "get",
     path: "/trips",
-    successResponses: {"200":"GetTripsStatus200"},
+    successResponses: {"200":"GetTripsResponse200"},
     errorResponses: {"400":"Problem","401":"Problem","403":"Problem","429":"Problem","500":"Problem"},
     errorStatusKeys: {"400":"badRequest","401":"unauthorized","403":"forbidden","429":"tooManyRequests","500":"internalServerError"},
   },
   getBookings: {
     method: "get",
     path: "/bookings",
-    successResponses: {"200":"GetBookingsStatus200"},
+    successResponses: {"200":"GetBookingsResponse200"},
     errorResponses: {"400":"Problem","401":"Problem","403":"Problem","429":"Problem","500":"Problem"},
     errorStatusKeys: {"400":"badRequest","401":"unauthorized","403":"forbidden","429":"tooManyRequests","500":"internalServerError"},
   },
   createBooking: {
     method: "post",
     path: "/bookings",
-    successResponses: {"201":"CreateBookingStatus201"},
+    successResponses: {"201":"CreateBookingResponse201"},
     errorResponses: {"400":"Problem","401":"Problem","404":"Problem","409":"Problem","429":"Problem","500":"Problem"},
     errorStatusKeys: {"400":"badRequest","401":"unauthorized","404":"notFound","409":"conflict","429":"tooManyRequests","500":"internalServerError"},
   },
   getBooking: {
     method: "get",
     path: "/bookings/{bookingId}",
-    successResponses: {"200":"GetBookingStatus200"},
+    successResponses: {"200":"GetBookingResponse200"},
     errorResponses: {"400":"Problem","401":"Problem","403":"Problem","404":"Problem","429":"Problem","500":"Problem"},
     errorStatusKeys: {"400":"badRequest","401":"unauthorized","403":"forbidden","404":"notFound","429":"tooManyRequests","500":"internalServerError"},
   },
@@ -489,7 +489,7 @@ export const operationMetadata = {
   createBookingPayment: {
     method: "post",
     path: "/bookings/{bookingId}/payment",
-    successResponses: {"200":"CreateBookingPaymentStatus200"},
+    successResponses: {"200":"CreateBookingPaymentResponse200"},
     errorResponses: {"400":"Problem","401":"Problem","403":"Problem","429":"Problem","500":"Problem"},
     errorStatusKeys: {"400":"badRequest","401":"unauthorized","403":"forbidden","429":"tooManyRequests","500":"internalServerError"},
   },

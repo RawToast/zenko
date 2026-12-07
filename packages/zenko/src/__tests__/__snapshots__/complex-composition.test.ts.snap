@@ -228,11 +228,11 @@ export const headers = {
 
 // Generated Response Types
 
-export const ValidateDataResponse = z.object({
+export const ValidateDataResponse200 = z.object({
   valid: z.boolean().optional(),
 });
 
-export type ValidateDataResponse = z.infer<typeof ValidateDataResponse>;
+export type ValidateDataResponse200 = z.infer<typeof ValidateDataResponse200>;
 
 // Operation Types
 export type CreateEntityOperation = OperationDefinition<
@@ -259,7 +259,7 @@ export type ValidateDataOperation = OperationDefinition<
   "post",
   typeof paths.validateData,
   typeof ComplexValidation,
-  typeof ValidateDataResponse,
+  typeof ValidateDataResponse200,
   undefined,
   OperationErrors,
   undefined
@@ -283,7 +283,7 @@ export const validateData: ValidateDataOperation = {
   method: "post",
   path: paths.validateData,
   request: ComplexValidation,
-  response: ValidateDataResponse,
+  response: ValidateDataResponse200,
 } as const;
 
 // Operation Metadata
@@ -301,7 +301,7 @@ export const operationMetadata = {
   validateData: {
     method: "post",
     path: "/validate",
-    successResponses: {"200":"ValidateDataStatus200"},
+    successResponses: {"200":"ValidateDataResponse200"},
   },
 } as const;
 "

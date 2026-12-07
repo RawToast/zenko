@@ -10,7 +10,7 @@ import {
   InheritedPet,
   LegacyStatus,
   listItems,
-  type ListItemsResponse,
+  type ListItemsResponse200,
   MergedDefaults,
   NullableIntersection,
   Pet,
@@ -61,7 +61,7 @@ describe("schema edge cases spec", () => {
 
   it("infers types a consumer can use", () => {
     const state: State = null
-    const items: ListItemsResponse = null
+    const items: ListItemsResponse200 = null
     expect(state).toBeNull()
     expect(items).toBeNull()
   })

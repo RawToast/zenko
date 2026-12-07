@@ -1362,7 +1362,7 @@ describe("inline specs", () => {
         types: { optionalType: "nullish", helpers: "inline" },
       }) +
         '\nexport const request: string = CreateProfileRequest.shape.nickname.unwrap().unwrap().min(2).parse("Ada");\n' +
-        'export const response: string = CreateProfileResponse.shape.nickname.unwrap().unwrap().min(2).parse("Ada");\n'
+        'export const response: string = CreateProfileResponse200.shape.nickname.unwrap().unwrap().min(2).parse("Ada");\n'
     )
     expectTypecheck(file)
     const generated = (await load(file)) as unknown as Record<string, unknown>
