@@ -109,7 +109,7 @@ export function normalizeOas2ToOas3(spec: OpenAPISpec): OpenAPISpec {
   delete cloned.produces
   cloned.openapi = cloned.openapi ?? "3.0.0"
 
-  return rewriteDefinitionRefs(cloned) as OpenAPISpec
+  return rewriteOas2Keywords(cloned) as OpenAPISpec
 }
 
 function normalizePathItem(
@@ -330,9 +330,10 @@ function formDataToSchema(formParams: JsonObject[]): JsonObject {
   }
 }
 
-function rewriteDefinitionRefs(value: unknown): unknown {
+/** Rewrite `#/definitions/` refs and the `x-nullable` extension for OAS3. */
+function rewriteOas2Keywords(value: unknown): unknown {
   if (Array.isArray(value)) {
-    return value.map(rewriteDefinitionRefs)
+    return value.map(rewriteOas2Keywords)
   }
   if (!isPlainObject(value)) return value
 
@@ -347,10 +348,16 @@ function rewriteDefinitionRefs(value: unknown): unknown {
         COMPONENTS_SCHEMAS_REF_PREFIX +
         nested.slice(DEFINITIONS_REF_PREFIX.length)
     } else {
-      result[key] = rewriteDefinitionRefs(nested)
+      result[key] = rewriteOas2Keywords(nested)
     }
   }
-  return result
+  if (result["x-nullable"] !== true) return result
+
+  const { "x-nullable": _, ...schema } = result
+  // OAS3 ignores `nullable` next to `$ref`, so wrap the reference.
+  return typeof schema.$ref === "string"
+    ? { allOf: [{ $ref: schema.$ref }], nullable: true }
+    : { ...schema, nullable: true }
 }
 
 function pickMediaType(types: string[]): string {

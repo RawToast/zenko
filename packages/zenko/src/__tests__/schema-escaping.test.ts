@@ -664,6 +664,96 @@ describe("inline specs", () => {
     expect(parses(Box, { excluded: [null, "ok"] })).toBe(false)
   })
 
+  test("defaults the validator rejects are not applied", async () => {
+    const sort = { allOf: [{ $ref: "#/components/schemas/Sort" }] }
+    const mode = {
+      type: "object",
+      required: ["mode"],
+      properties: { mode: { enum: ["on", "off"] } },
+    }
+    const file = generateInline(
+      "rejected-defaults",
+      {
+        Sort: { type: "string", enum: ["asc", "desc"] },
+        Box: {
+          type: "object",
+          properties: {
+            enumOk: { enum: ["a", "b"], default: "a" },
+            enumBad: { enum: ["a", "b"], default: "c" },
+            constBad: { const: "a", default: "b" },
+            objectConstOk: { const: { a: 1 }, default: { a: 1 } },
+            objectConstBad: { const: { a: 1 }, default: { a: 2 } },
+            refOk: { ...sort, default: "asc" },
+            refBad: { ...sort, default: "ASC" },
+            typeBad: { type: "integer", default: "10" },
+            fractionBad: { type: "integer", default: 1.5 },
+            itemsBad: {
+              type: "array",
+              items: { enum: ["x"] },
+              default: ["y"],
+            },
+            nestedOk: { ...mode, default: { mode: "on" } },
+            nestedBad: { ...mode, default: { mode: "auto" } },
+            nestedMissing: { ...mode, default: {} },
+            shapeBad: {
+              properties: { a: { type: "string" } },
+              default: ["a"],
+            },
+            unionOk: {
+              anyOf: [{ type: "string" }, { type: "integer" }],
+              default: 5,
+            },
+          },
+        },
+      },
+      "3.1.0"
+    )
+    expectTypecheck(file)
+    const { Box } = await load(file)
+    expect(Box?.safeParse({})).toEqual({
+      success: true,
+      data: {
+        enumOk: "a",
+        objectConstOk: { a: 1 },
+        refOk: "asc",
+        nestedOk: { mode: "on" },
+        unionOk: 5,
+      },
+    })
+  })
+
+  test("Swagger 2 x-nullable accepts null", async () => {
+    const file = path.join(tempDir, "swagger-x-nullable.ts")
+    const swagger = {
+      swagger: "2.0",
+      info: { title: "x-nullable", version: "1.0.0" },
+      paths: {},
+      definitions: {
+        Owner: { type: "object", properties: { id: { type: "integer" } } },
+        Pet: {
+          type: "object",
+          required: ["name", "owner", "tag"],
+          properties: {
+            name: { type: "string", "x-nullable": true },
+            owner: { $ref: "#/definitions/Owner", "x-nullable": true },
+            tag: { type: "string", "x-nullable": false },
+          },
+        },
+      },
+    } as unknown as OpenAPISpec
+    fs.writeFileSync(file, generate(swagger))
+    expectTypecheck(file)
+    const { Pet } = await load(file)
+    expect(parses(Pet, { name: null, owner: null, tag: "a" })).toBe(true)
+    expect(parses(Pet, { name: "Rex", owner: { id: 1 }, tag: "a" })).toBe(true)
+    expect(parses(Pet, { name: "Rex", owner: { id: "1" }, tag: "a" })).toBe(
+      false
+    )
+    expect(parses(Pet, { name: "Rex", owner: { id: 1 }, tag: null })).toBe(
+      false
+    )
+  })
+
   test("a negated reference to a nullable parent skips the null default", async () => {
     const file = generateInline("recursive-not-default", {
       Tree: {
