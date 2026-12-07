@@ -3,13 +3,14 @@ import * as fs from "fs"
 import * as path from "path"
 
 import { afterAll, describe, expect, test } from "bun:test"
+import type { ZodType } from "zod"
 
 import { issue86JsonPath, schemaEdgeCasesYamlPath } from "@zenko/specs"
 
 import { parseYaml } from "../utils/yaml"
 import { generate, type GenerateOptions, type OpenAPISpec } from "../zenko"
 
-type Parser = { safeParse: (value: unknown) => { success: boolean } }
+type Parser = Pick<ZodType, "safeParse">
 type GeneratedModule = Record<string, Parser>
 
 const spec = parseYaml(
@@ -558,6 +559,87 @@ describe("inline specs", () => {
     }
     expect(Box?.parse({})).toEqual(defaults)
     expect(Box?.parse(defaults)).toEqual(defaults)
+  })
+
+  test("null defaults follow the dictionary and literal validators", async () => {
+    const entries = { type: "object", additionalProperties: { type: "null" } }
+    const literal = { enum: [[null, "ok"]] }
+    const file = generateInline("dictionary-and-literal-defaults", {
+      Box: {
+        type: "object",
+        properties: {
+          map: { ...entries, default: null },
+          nullableMap: { ...entries, nullable: true, default: null },
+          literal: { ...literal, default: null },
+          excluded: { not: literal, default: null },
+        },
+      },
+    })
+    expectTypecheck(file)
+    const { Box } = await load(file)
+    const defaults = { nullableMap: null, literal: null }
+    expect(Box?.safeParse({})).toEqual({ success: true, data: defaults })
+    expect(parses(Box, defaults)).toBe(true)
+    expect(parses(Box, { map: { key: null } })).toBe(true)
+    expect(parses(Box, { map: null })).toBe(false)
+    expect(parses(Box, { excluded: null })).toBe(false)
+  })
+
+  test("a negated reference to a nullable parent skips the null default", async () => {
+    const file = generateInline("recursive-not-default", {
+      Tree: {
+        type: "object",
+        nullable: true,
+        properties: {
+          other: { not: { $ref: "#/components/schemas/Tree" }, default: null },
+        },
+      },
+    })
+    expectTypecheck(file)
+    const { Tree } = await load(file)
+    expect(Tree?.safeParse({})).toEqual({ success: true, data: {} })
+    expect(parses(Tree, { other: null })).toBe(false)
+  })
+
+  test("binary null defaults are safe with and without Blob", () => {
+    const binary = { $ref: "#/components/schemas/Binary" }
+    const file = generateInline("binary-defaults", {
+      Binary: { type: "string", format: "binary" },
+      Box: {
+        type: "object",
+        properties: {
+          file: { ...binary, default: null },
+          excluded: {
+            not: { anyOf: [binary, { type: "string" }] },
+            default: null,
+          },
+          either: { anyOf: [binary, { type: "null" }], default: null },
+          neither: {
+            not: { allOf: [binary, { type: "number" }] },
+            default: null,
+          },
+        },
+      },
+    })
+    expectTypecheck(file)
+    // The generated module selects its binary validator at import time.
+    for (const hasBlob of [true, false]) {
+      const script = [
+        hasBlob ? "" : 'Reflect.deleteProperty(globalThis, "Blob")',
+        `const { Box } = await import(${JSON.stringify(file)})`,
+        "console.log(JSON.stringify([Box.parse({}), Box.safeParse({ file: null }).success]))",
+      ].join("\n")
+      const { stdout, stderr, exitCode } = Bun.spawnSync([
+        process.execPath,
+        "-e",
+        script,
+      ])
+      expect(exitCode, stderr.toString()).toBe(0)
+      expect(JSON.parse(stdout.toString())).toEqual([
+        { either: null, neither: null },
+        !hasBlob,
+      ])
+    }
   })
 
   test("renamed discriminated options keep the discriminator required", async () => {

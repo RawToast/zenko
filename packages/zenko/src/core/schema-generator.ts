@@ -13,21 +13,29 @@ export type SchemaOptions = {
   openEnumPrefix: string
   /** Named schemas already emitted with an outer `.nullable()`. */
   nullableSchemas?: Set<string>
-  /** Named schemas whose validator accepts null. */
-  nullAcceptingSchemas?: Set<string>
+  /** Known null acceptance for named validators already emitted. */
+  schemaNullAcceptance?: Map<string, boolean>
 }
 
-type ZodBuild = { code: string; acceptsNull: boolean }
+// Unresolved references and validators selected at runtime have unknown acceptance.
+type NullAcceptance = boolean | undefined
+type ZodBuild = { code: string; acceptsNull: NullAcceptance }
 
-function zodBuild(code: string, acceptsNull: boolean): ZodBuild {
+function zodBuild(code: string, acceptsNull: NullAcceptance): ZodBuild {
   return { code, acceptsNull }
 }
 
 const ZOD_UNKNOWN = zodBuild("z.unknown()", true)
 const ZOD_ANY = zodBuild("z.any()", true)
 
-function namedAcceptsNull(name: string, options: SchemaOptions): boolean {
-  return options.nullAcceptingSchemas?.has(name) === true
+function intersectionAcceptsNull(values: NullAcceptance[]): NullAcceptance {
+  if (values.includes(false)) return false
+  return values.includes(undefined) ? undefined : true
+}
+
+function unionAcceptsNull(parts: ZodBuild[]): NullAcceptance {
+  if (parts.some((part) => part.acceptsNull === true)) return true
+  return parts.every((part) => part.acceptsNull === false) ? false : undefined
 }
 
 function isNullableBuild(build: ZodBuild, options: SchemaOptions): boolean {
@@ -137,7 +145,9 @@ function recordNullability(
   options: SchemaOptions
 ) {
   if (isNullableBuild(build, options)) options.nullableSchemas?.add(name)
-  if (build.acceptsNull) options.nullAcceptingSchemas?.add(name)
+  if (build.acceptsNull !== undefined) {
+    options.schemaNullAcceptance?.set(name, build.acceptsNull)
+  }
 }
 
 function buildNamedZodType(
@@ -371,28 +381,24 @@ function buildAllOf(
     const code = `${first!.code}${rest.map((part) => `.and(${part.code})`).join("")}`
     return zodBuild(
       code,
-      exprs.every((part) => part.acceptsNull)
+      intersectionAcceptsNull(exprs.map((part) => part.acceptsNull))
     )
   }
 
-  const exprs = parts.map((part) => {
-    const expr = toExpr(part)
+  const [first, ...rest] = parts.map((part) => {
+    const { code } = toExpr(part)
     return mayBeNullable(part, schemaRegistry)
-      ? zodBuild(`${STRIP_NULLABLE}(${expr.code})`, expr.acceptsNull)
-      : expr
+      ? `${STRIP_NULLABLE}(${code})`
+      : code
   })
-  const [first, ...rest] = exprs
-  const merged = `${first!.code}${rest.map((part) => `.merge(${part.code})`).join("")}`
+  const merged = `${first}${rest.map((part) => `.merge(${part})`).join("")}`
   const allNullable = parts.every((part) =>
     generatesNullable(part, schemaRegistry)
   )
   if (allNullable && !ownNullable) {
     return zodBuild(`${merged}.nullable()`, true)
   }
-  return zodBuild(
-    merged,
-    exprs.every((part) => part.acceptsNull)
-  )
+  return zodBuild(merged, false)
 }
 
 function applyNullableExpr(
@@ -411,7 +417,7 @@ function unionExprs(exprs: ZodBuild[]): ZodBuild {
   if (exprs.length === 1) return exprs[0] ?? ZOD_UNKNOWN
   return zodBuild(
     `z.union([${exprs.map((part) => part.code).join(", ")}])`,
-    exprs.some((part) => part.acceptsNull)
+    unionAcceptsNull(exprs)
   )
 }
 
@@ -837,7 +843,7 @@ function buildZodDiscriminatedUnion(
   }
   return zodBuild(
     `z.discriminatedUnion(${JSON.stringify(discriminator)}, [${unionParts.map((part) => part.code).join(", ")}])`,
-    unionParts.some((part) => part.acceptsNull)
+    false
   )
 }
 
@@ -901,7 +907,7 @@ function buildZodType(
   if (schema.$ref) {
     const refName = extractRefName(schema.$ref)
     const resolvedName = nameMap?.get(refName) || refName
-    const acceptsNull = namedAcceptsNull(resolvedName, options)
+    const acceptsNull = options.schemaNullAcceptance?.get(resolvedName)
     if (
       currentSchemaName &&
       (resolvedName === currentSchemaName ||
@@ -934,7 +940,10 @@ function buildZodType(
         (Array.isArray(member) && member.every(isPrimitiveConstValue))
           ? member
           : legacyEnumString(member)
-      return zodBuild(`z.literal(${JSON.stringify(literal)})`, member === null)
+      return zodBuild(
+        `z.literal(${JSON.stringify(literal)})`,
+        Array.isArray(literal) ? literal.includes(null) : literal === null
+      )
     }
     return zodBuild(buildEnum(schema.enum), schema.enum.includes(null))
   }
@@ -969,7 +978,10 @@ function buildZodType(
     )
     return zodBuild(
       `${baseExpr.code}.refine((value) => !${notExpr.code}.safeParse(value).success, { message: "Value must not match schema" })`,
-      baseExpr.acceptsNull && !notExpr.acceptsNull
+      intersectionAcceptsNull([
+        baseExpr.acceptsNull,
+        notExpr.acceptsNull === undefined ? undefined : !notExpr.acceptsNull,
+      ])
     )
   }
 
@@ -1057,7 +1069,10 @@ function buildZodType(
 
   switch (schema.type) {
     case "string":
-      return zodBuild(buildString(schema, options, ownName), false)
+      return zodBuild(
+        buildString(schema, options, ownName),
+        schema.format === "binary" ? undefined : false
+      )
     case "boolean":
       return zodBuild("z.boolean()", false)
     case "array": {
@@ -1190,7 +1205,7 @@ function buildZodObjectExpr(
         ? applyDefaultModifier(
             withOptional,
             propSchema as any,
-            options.optionalType === "nullish" || baseExpr.acceptsNull
+            options.optionalType === "nullish" || baseExpr.acceptsNull === true
           )
         : withOptional
     const finalType = isRequired ? baseType : withDefault
@@ -1322,7 +1337,7 @@ export function buildString(
  *
  * @param zodType - The Zod type expression to modify (as a string)
  * @param schema - The OpenAPI schema object that may contain a `default` value
- * @param nullable - Whether `zodType` accepts null
+ * @param acceptsNull - Whether `zodType` accepts null
  * @returns The original `zodType` with `.default(<value>)` appended if `schema.default` is defined and valid, otherwise the unmodified `zodType`
  */
 function applyDefaultModifier(

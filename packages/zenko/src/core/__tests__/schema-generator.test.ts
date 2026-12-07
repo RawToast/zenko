@@ -1378,7 +1378,7 @@ describe("applyDefaultModifier behavior", () => {
 
     const options: SchemaOptions = {
       ...defaultOptions,
-      nullAcceptingSchemas: new Set(),
+      schemaNullAcceptance: new Map(),
     }
     const schemaRegistry = {
       StringMap: {

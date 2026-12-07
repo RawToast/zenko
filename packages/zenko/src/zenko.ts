@@ -198,7 +198,7 @@ export function generateWithMetadata(
     openEnums: enumConfig.open,
     openEnumPrefix: enumConfig.prefix,
     nullableSchemas: new Set(),
-    nullAcceptingSchemas: new Set(),
+    schemaNullAcceptance: new Map(),
   }
 
   spec = inlineResponseRefs(normalizeSpecForSchemaVersion(spec, schemaVersion))
