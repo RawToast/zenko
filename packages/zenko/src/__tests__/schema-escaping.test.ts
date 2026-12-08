@@ -1907,6 +1907,69 @@ describe("allOf with validators that cannot be merged", () => {
   })
 })
 
+describe("allOf with a part that forbids additional properties", () => {
+  const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+  const object = (name: string) => ({
+    type: "object",
+    properties: { [name]: { type: "number" } },
+  })
+
+  test("rejects keys no part declares, whatever the part order", async () => {
+    const file = generateInline("closed-allof", {
+      Strict: { ...object("a"), additionalProperties: false },
+      StrictFirst: { allOf: [ref("Strict"), object("b")] },
+      StrictLast: { allOf: [object("b"), ref("Strict")] },
+      Extended: { allOf: [ref("StrictFirst"), object("c")] },
+      Nested: { allOf: [{ allOf: [ref("Strict"), object("b")] }, object("c")] },
+      Wrapped: {
+        allOf: [{ type: "object", oneOf: [ref("Strict")] }, object("b")],
+      },
+      Open: { allOf: [object("a"), object("b")] },
+    })
+    const { StrictFirst, StrictLast, Extended, Nested, Wrapped, Open } =
+      await load(file)
+    for (const schema of [StrictFirst, StrictLast, Wrapped]) {
+      expect(schema?.safeParse({ a: 1, b: 2 })).toEqual({
+        success: true,
+        data: { a: 1, b: 2 },
+      })
+      expect(parses(schema, { a: 1, extra: 2 })).toBe(false)
+    }
+    for (const schema of [Extended, Nested]) {
+      expect(parses(schema, { a: 1, b: 2, c: 3 })).toBe(true)
+      expect(parses(schema, { a: 1, extra: 2 })).toBe(false)
+    }
+    expect(Open?.safeParse({ a: 1, extra: 2 })).toEqual({
+      success: true,
+      data: { a: 1 },
+    })
+    expectTypecheck(file)
+  })
+
+  test("skips a default with a key no part declares", async () => {
+    const file = generateInline(
+      "closed-allof-default",
+      {
+        Strict: { ...object("a"), additionalProperties: false },
+        StrictFirst: { allOf: [ref("Strict"), object("b")] },
+        Holder: {
+          type: "object",
+          properties: {
+            valid: { ...ref("StrictFirst"), default: { a: 1, b: 2 } },
+            extra: { ...ref("StrictFirst"), default: { a: 1, extra: 2 } },
+          },
+        },
+      },
+      "3.1.0"
+    )
+    const { Holder } = await load(file)
+    expect(Holder?.safeParse({})).toEqual({
+      success: true,
+      data: { valid: { a: 1, b: 2 } },
+    })
+  })
+})
+
 describe("nullable headers", () => {
   test("accepts null for nullable headers in OAS 3.0 across refs, compositions and coercion", async () => {
     const file = path.join(tempDir, "nullable-headers-oas30.ts")
