@@ -199,6 +199,7 @@ export function generateWithMetadata(
     openEnums: enumConfig.open,
     openEnumPrefix: enumConfig.prefix,
     mergeableObjects: new Set(),
+    strictObjects: new Set(),
     nullableSchemas: new Set(),
     schemaNullAcceptance: new Map(),
     appliedDefaults: new WeakMap(),

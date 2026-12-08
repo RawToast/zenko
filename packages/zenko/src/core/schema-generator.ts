@@ -18,6 +18,8 @@ export type SchemaOptions = {
   openEnumPrefix: string
   /** Named validators that support object merging after removing nullable layers. */
   mergeableObjects?: Set<string>
+  /** Named validators that reject keys their shape does not declare. */
+  strictObjects?: Set<string>
   /** Named schemas already emitted with an outer `.nullable()`. */
   nullableSchemas?: Set<string>
   /** Known null acceptance for named validators already emitted. */
@@ -60,14 +62,16 @@ type ZodBuild = {
   code: string
   acceptsNull: NullAcceptance
   mergeableObject: boolean
+  strictObject: boolean
 }
 
 function zodBuild(
   code: string,
   acceptsNull: NullAcceptance,
-  mergeableObject = false
+  mergeableObject = false,
+  strictObject = false
 ): ZodBuild {
-  return { code, acceptsNull, mergeableObject }
+  return { code, acceptsNull, mergeableObject, strictObject }
 }
 
 const ZOD_UNKNOWN = zodBuild("z.unknown()", true)
@@ -210,6 +214,7 @@ export function generateZodSchema(
     options
   )
   if (build.mergeableObject) options.mergeableObjects?.add(name)
+  if (build.strictObject) options.strictObjects?.add(name)
   recordNullability(name, build, options)
   return `export const ${name} = ${build.code};`
 }
@@ -664,11 +669,20 @@ function buildAllOf(
     isNullableBuild(part, options)
       ? `${STRIP_NULLABLE}(${part.code})`
       : part.code
+  const strict = expressions.some((part) => part.strictObject)
+  // `.merge()` keeps only the last part's policy for undeclared keys.
   const merged =
-    unwrap(first) + rest.map((part) => `.merge(${unwrap(part)})`).join("")
+    unwrap(first) +
+    rest.map((part) => `.merge(${unwrap(part)})`).join("") +
+    (strict && !expressions.at(-1)?.strictObject ? ".strict()" : "")
   const nullable =
     !ownNullable && expressions.every((part) => isNullableBuild(part, options))
-  return zodBuild(nullable ? `${merged}.nullable()` : merged, nullable, true)
+  return zodBuild(
+    nullable ? `${merged}.nullable()` : merged,
+    nullable,
+    true,
+    strict
+  )
 }
 
 function applyNullableExpr(
@@ -677,7 +691,12 @@ function applyNullableExpr(
   options: SchemaOptions
 ): ZodBuild {
   if (isNullableSchema(schema) && !isNullableBuild(build, options)) {
-    return zodBuild(`${build.code}.nullable()`, true, build.mergeableObject)
+    return zodBuild(
+      `${build.code}.nullable()`,
+      true,
+      build.mergeableObject,
+      build.strictObject
+    )
   }
   return build
 }
@@ -2030,7 +2049,8 @@ function buildZodType(
     return zodBuild(
       resolvedName,
       acceptsNull,
-      options.mergeableObjects?.has(resolvedName)
+      options.mergeableObjects?.has(resolvedName),
+      options.strictObjects?.has(resolvedName)
     )
   }
 
@@ -2386,7 +2406,7 @@ function buildZodObjectExpr(
   }
 
   if (schema.additionalProperties === false) {
-    return zodBuild(`${baseObject}.strict()`, false, true)
+    return zodBuild(`${baseObject}.strict()`, false, true, true)
   }
 
   if (schema.additionalProperties === true) {
@@ -2944,14 +2964,6 @@ function namedRejectsValue(
 }
 
 /**
- * An allOf the generator merged lets the last part that declares a property
- * decide it, while an intersection checks every part on its own. Inline
- * parts share the merged required list, and a referenced part keeps its own.
- * Whatever a merge rejects, an intersection rejects too, so an allOf with no
- * recorded build is checked as a merge. Answers false unless every part is a
- * plain object.
- */
-/**
  * Conservative matcher for `not` default validation: returns `true` only when
  * `value` is guaranteed to satisfy `schema` (so `not: schema` definitely rejects it).
  */
@@ -3079,6 +3091,14 @@ function unwrapSingleBranchObject(
   return { schema: current, refName: currentRef }
 }
 
+/**
+ * An allOf the generator merged lets the last part that declares a property
+ * decide it, and rejects undeclared keys when any part does, while an
+ * intersection checks every part on its own. Inline parts share the merged
+ * required list, and a referenced part keeps its own. Whatever a merge
+ * rejects, an intersection rejects too, so an allOf with no recorded build
+ * is checked as a merge. Answers false unless every part is a plain object.
+ */
 function allOfRejectsValue(
   schema: any,
   value: unknown,
@@ -3195,10 +3215,10 @@ function allOfRejectsValue(
   ) {
     return true
   }
-  const lastPart = objects[objects.length - 1]
-  if (lastPart?.additionalProperties === false) {
+  if (objects.some((part) => part.additionalProperties === false)) {
     return Object.keys(value).some((key) => !properties.has(key))
   }
+  const lastPart = objects[objects.length - 1]
   if (isJsonObject(lastPart?.additionalProperties)) {
     return Object.entries(value).some(
       ([key, item]) =>
