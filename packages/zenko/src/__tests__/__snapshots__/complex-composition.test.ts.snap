@@ -91,13 +91,13 @@ export const Resource = Identifiable.merge(z.object({
 export type Resource = z.infer<typeof Resource>;
 
 export const ComplexValidation = z.object({
-  data: z.union([Identifiable.merge(z.object({
+  data: ((branches) => { const union = z.union(branches); return z.custom<z.input<typeof union>>().superRefine((value, ctx) => { if (branches.filter((branch) => branch.safeParse(value).success).length > 1) { ctx.addIssue({ code: "custom", message: "Value must match exactly one schema in oneOf" }); } }).pipe(union); })([Identifiable.merge(z.object({
   dataType: z.literal("structured").optional(),
   fields: z.object({}).optional(),
 })), z.object({
   dataType: z.literal("unstructured").optional(),
   content: z.string().optional(),
-})]).optional(),
+})] as const).optional(),
 });
 
 export type ComplexValidation = z.infer<typeof ComplexValidation>;

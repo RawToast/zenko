@@ -1,5 +1,5 @@
 import { GeneratedNames } from "./utils/generated-names"
-import { topologicalSort } from "./utils/topological-sort"
+import { extractRefName, topologicalSort } from "./utils/topological-sort"
 import {
   buildSchemaNameMap,
   formatPropertyName,
@@ -441,6 +441,9 @@ export function generateWithMetadata(
   output.push("// Header Schemas")
   output.push("export const headerSchemas = {")
 
+  const isOas31 =
+    typeof spec.openapi === "string" && spec.openapi.startsWith("3.1")
+
   for (const op of allOperations) {
     const camelCaseOperationId = names.operation(op.operationId)
     if (!op.requestHeaders || op.requestHeaders.length === 0) {
@@ -452,10 +455,18 @@ export function generateWithMetadata(
 
     const schemaFields = op.requestHeaders
       .map((header) => {
-        const zodType = mapHeaderToZodType(header)
+        const { code: zodType, acceptsNull } = mapHeaderToZodType(
+          header,
+          spec.components?.schemas,
+          isOas31
+        )
         const finalType = header.required
           ? zodType
-          : applyOptionalModifier(zodType, schemaOptions.optionalType)
+          : applyOptionalModifier(
+              zodType,
+              schemaOptions.optionalType,
+              acceptsNull
+            )
         return `    ${formatPropertyName(header.name)}: ${finalType},`
       })
       .join("\n")
@@ -979,30 +990,569 @@ function wrapErrorValueType(typeName?: string): string {
   return normalized
 }
 
-function mapHeaderToZodType(header: RequestHeader): string {
-  const schema = header.schema ?? {}
-  const schemaType = schema.type
+type HeaderPrimitiveKind = "string" | "number" | "boolean" | "array"
+
+type HeaderTypeSet = {
+  /** Allowed non-null types; `undefined` means unconstrained (e.g. `{ description: "doc" }`). */
+  types?: Set<HeaderPrimitiveKind>
+  /** Distinct allowed array item schemas (preserved as separate branches across unions). */
+  arrayItems?: HeaderTypeSet[]
+  /** Preserved overlapping `oneOf` branches that require an exact single match. */
+  exclusiveBranches?: HeaderTypeSet[]
+  /** Preserved `anyOf` branches when a nested branch uses `exclusiveBranches`. */
+  unionBranches?: HeaderTypeSet[]
+  /** True when an outer OAS 3.0 `nullable: true` widens `exclusiveBranches` to allow null. */
+  outerNullable?: boolean
+  acceptsNull: boolean
+  /** True when null was explicitly admitted (e.g. `{ type: "null" }`, `nullable: true`). */
+  explicitNull?: boolean
+  composed: boolean
+}
+
+const HEADER_KIND_ORDER: readonly HeaderPrimitiveKind[] = [
+  "string",
+  "array",
+  "number",
+  "boolean",
+]
+
+function jsValueHeaderKind(value: unknown): HeaderPrimitiveKind {
+  if (typeof value === "number") return "number"
+  if (typeof value === "boolean") return "boolean"
+  if (Array.isArray(value)) return "array"
+  return "string"
+}
+
+function mapSingleHeaderTypeKind(schemaType: unknown): HeaderPrimitiveKind {
   switch (schemaType) {
     case "integer":
     case "number":
-      // Accept numeric header values provided as strings
-      return "z.coerce.number()"
+      return "number"
     case "boolean":
-      // Accept boolean header values provided as strings
-      return "z.coerce.boolean()"
-    case "array": {
-      const items = schema.items ?? { type: "string" }
-      const itemType =
-        items.type === "integer" || items.type === "number"
-          ? "z.coerce.number()"
-          : items.type === "boolean"
-            ? "z.coerce.boolean()"
-            : "z.string()"
-      return `z.array(${itemType})`
-    }
+      return "boolean"
+    case "array":
+      return "array"
     default:
-      return "z.string()"
+      return "string"
   }
+}
+
+function isImpossibleHeaderSet(set: HeaderTypeSet): boolean {
+  return (
+    !set.exclusiveBranches &&
+    set.types !== undefined &&
+    set.types.size === 0 &&
+    !set.acceptsNull
+  )
+}
+
+function headerSetsOverlap(a: HeaderTypeSet, b: HeaderTypeSet): boolean {
+  if (isImpossibleHeaderSet(a) || isImpossibleHeaderSet(b)) return false
+  if (a.acceptsNull && b.acceptsNull) return true
+  if (a.types === undefined || b.types === undefined) return true
+  return [...a.types].some((kind) => b.types!.has(kind))
+}
+
+function oneOfHeaderTypeSets(branches: HeaderTypeSet[]): HeaderTypeSet {
+  if (branches.length === 0) {
+    return {
+      types: new Set(),
+      acceptsNull: false,
+      explicitNull: false,
+      composed: true,
+    }
+  }
+  if (branches.length === 1) {
+    return { ...branches[0]!, composed: true }
+  }
+  let overlaps = branches.some(
+    (branch) => branch.exclusiveBranches !== undefined
+  )
+  for (let i = 0; !overlaps && i < branches.length; i++) {
+    for (let j = i + 1; j < branches.length; j++) {
+      if (headerSetsOverlap(branches[i]!, branches[j]!)) {
+        overlaps = true
+        break
+      }
+    }
+  }
+  if (!overlaps) {
+    return unionHeaderTypeSets(branches)
+  }
+  const union = unionHeaderTypeSets(branches)
+  const nullBranches = branches.filter((branch) => branch.acceptsNull)
+  const acceptsNull = nullBranches.length === 1
+  const explicitNull = acceptsNull && nullBranches[0]?.explicitNull === true
+  return {
+    types: union.types,
+    arrayItems: union.arrayItems,
+    acceptsNull,
+    explicitNull,
+    exclusiveBranches: branches.map((branch) => ({
+      ...branch,
+      composed: true,
+    })),
+    composed: true,
+  }
+}
+
+function intersectHeaderTypeSets(sets: HeaderTypeSet[]): HeaderTypeSet {
+  const exclusiveSets = sets.filter(
+    (set) => set.exclusiveBranches !== undefined
+  )
+  if (exclusiveSets.length > 0) {
+    const firstExclusive = exclusiveSets[0]!
+    const rest = sets.filter((set) => set !== firstExclusive)
+    if (rest.length > 0) {
+      const restSet =
+        rest.length === 1 ? rest[0]! : intersectHeaderTypeSets(rest)
+      const narrowed = firstExclusive.exclusiveBranches!.map((branch) =>
+        intersectHeaderTypeSets([branch, restSet])
+      )
+      const result = oneOfHeaderTypeSets(narrowed)
+      if (firstExclusive.outerNullable && restSet.acceptsNull) {
+        return {
+          ...result,
+          acceptsNull: true,
+          explicitNull: true,
+          ...(result.exclusiveBranches || result.unionBranches
+            ? { outerNullable: true }
+            : {}),
+        }
+      }
+      return result
+    }
+    return firstExclusive
+  }
+
+  const unionBranchSets = sets.filter((set) => set.unionBranches !== undefined)
+  if (unionBranchSets.length > 0) {
+    const firstUnion = unionBranchSets[0]!
+    const rest = sets.filter((set) => set !== firstUnion)
+    if (rest.length > 0) {
+      const restSet =
+        rest.length === 1 ? rest[0]! : intersectHeaderTypeSets(rest)
+      const narrowed = firstUnion.unionBranches!.map((branch) =>
+        intersectHeaderTypeSets([branch, restSet])
+      )
+      const result = unionHeaderTypeSets(narrowed)
+      if (firstUnion.outerNullable && restSet.acceptsNull) {
+        return {
+          ...result,
+          acceptsNull: true,
+          explicitNull: true,
+          ...(result.exclusiveBranches || result.unionBranches
+            ? { outerNullable: true }
+            : {}),
+        }
+      }
+      return result
+    }
+    return firstUnion
+  }
+
+  const acceptsNull = sets.every((set) => set.acceptsNull)
+  const explicitNull =
+    acceptsNull && sets.some((set) => set.explicitNull === true)
+  let types: Set<HeaderPrimitiveKind> | undefined
+  for (const set of sets) {
+    if (set.types === undefined) continue
+    types =
+      types === undefined
+        ? new Set(set.types)
+        : new Set([...types].filter((kind) => set.types!.has(kind)))
+  }
+  let arrayItems: HeaderTypeSet[] | undefined
+  if (types === undefined || types.has("array")) {
+    for (const set of sets) {
+      if (!set.arrayItems) continue
+      if (!arrayItems) {
+        arrayItems = set.arrayItems
+      } else {
+        const next: HeaderTypeSet[] = []
+        for (const leftItem of arrayItems) {
+          for (const rightItem of set.arrayItems) {
+            next.push(intersectHeaderTypeSets([leftItem, rightItem]))
+          }
+        }
+        arrayItems = next
+      }
+    }
+  }
+  return { types, arrayItems, acceptsNull, explicitNull, composed: true }
+}
+
+function unionHeaderTypeSets(sets: HeaderTypeSet[]): HeaderTypeSet {
+  if (sets.length === 0) {
+    return {
+      types: new Set(),
+      acceptsNull: false,
+      explicitNull: false,
+      composed: true,
+    }
+  }
+  const acceptsNull = sets.some((set) => set.acceptsNull)
+  const explicitNull = sets.some((set) => set.explicitNull === true)
+  if (
+    sets.some(
+      (set) =>
+        set.exclusiveBranches !== undefined || set.unionBranches !== undefined
+    )
+  ) {
+    return {
+      types: undefined,
+      acceptsNull,
+      explicitNull,
+      unionBranches: sets.map((set) => ({ ...set, composed: true })),
+      composed: true,
+    }
+  }
+  let types: Set<HeaderPrimitiveKind> | undefined = new Set()
+  for (const set of sets) {
+    if (set.types === undefined) {
+      types = undefined
+      break
+    }
+    for (const kind of set.types) {
+      types.add(kind)
+    }
+  }
+  let arrayItems: HeaderTypeSet[] | undefined
+  if (types === undefined || types.has("array")) {
+    const collected: HeaderTypeSet[] = []
+    for (const set of sets) {
+      if (set.arrayItems) {
+        collected.push(...set.arrayItems)
+      }
+    }
+    if (collected.length > 0) {
+      arrayItems = collected
+    }
+  }
+  return { types, arrayItems, acceptsNull, explicitNull, composed: true }
+}
+
+function renderHeaderTypeSet(set: HeaderTypeSet): {
+  code: string
+  acceptsNull: boolean
+} {
+  if (set.exclusiveBranches) {
+    const renderedBranches = set.exclusiveBranches.map((branch) =>
+      renderHeaderTypeSet({ ...branch, composed: true })
+    )
+    const expr = `((branches) => { const union = z.union(branches); return z.custom<z.input<typeof union>>().superRefine((value, ctx) => { if (branches.filter((branch) => branch.safeParse(value).success).length > 1) { ctx.addIssue({ code: "custom", message: "Value must match exactly one schema in oneOf" }); } }).pipe(union); })([${renderedBranches.map((branch) => branch.code).join(", ")}] as const)`
+    if (set.outerNullable) {
+      return { code: `${expr}.nullable()`, acceptsNull: true }
+    }
+    return { code: expr, acceptsNull: set.acceptsNull }
+  }
+  if (set.unionBranches) {
+    const renderedBranches = set.unionBranches.map((branch) =>
+      renderHeaderTypeSet({ ...branch, composed: true })
+    )
+    const expr =
+      renderedBranches.length === 1
+        ? renderedBranches[0]!.code
+        : `z.union([${renderedBranches.map((branch) => branch.code).join(", ")}])`
+    if (set.outerNullable) {
+      return { code: `${expr}.nullable()`, acceptsNull: true }
+    }
+    return { code: expr, acceptsNull: set.acceptsNull }
+  }
+  if (set.types === undefined) {
+    return set.explicitNull
+      ? { code: "z.string().nullable()", acceptsNull: true }
+      : { code: "z.string()", acceptsNull: false }
+  }
+  const orderedKinds = HEADER_KIND_ORDER.filter((kind) => set.types!.has(kind))
+  if (orderedKinds.length === 0) {
+    return set.acceptsNull
+      ? { code: "z.null()", acceptsNull: true }
+      : { code: "z.never()", acceptsNull: false }
+  }
+  const hasString = set.types.has("string")
+  const hasNumber = set.types.has("number")
+  const hasBoolean = set.types.has("boolean")
+  const codes: string[] = []
+  for (const kind of orderedKinds) {
+    switch (kind) {
+      case "string":
+        codes.push("z.string()")
+        break
+      case "array": {
+        const itemSets = set.arrayItems ?? [
+          {
+            types: new Set<HeaderPrimitiveKind>(["string"]),
+            acceptsNull: false,
+            composed: false,
+          },
+        ]
+        for (const itemSet of itemSets) {
+          const rendered = renderHeaderTypeSet(itemSet)
+          const arrayCode = `z.array(${rendered.code})`
+          if (!codes.includes(arrayCode)) {
+            codes.push(arrayCode)
+          }
+        }
+        break
+      }
+      case "number":
+        if (hasBoolean) {
+          // Match real booleans before numeric coercion so `true` does not become `1`.
+          codes.push("z.boolean()")
+          codes.push(
+            `z.unknown().refine((value): boolean => typeof value !== "boolean", { message: "Expected number" }).pipe(z.coerce.number())`
+          )
+        } else {
+          codes.push("z.coerce.number()")
+        }
+        break
+      case "boolean":
+        if (!hasNumber || !hasString) {
+          codes.push("z.coerce.boolean()")
+        }
+        break
+    }
+  }
+  const baseCode =
+    codes.length === 1 ? codes[0]! : `z.union([${codes.join(", ")}])`
+  const hasCoerce = hasNumber || hasBoolean
+
+  if (set.acceptsNull) {
+    if (hasBoolean) {
+      return {
+        code: `z.unknown().refine((value): boolean => value !== undefined, { message: "Required" }).pipe(${baseCode}.nullable())`,
+        acceptsNull: true,
+      }
+    }
+    return { code: `${baseCode}.nullable()`, acceptsNull: true }
+  }
+  if (set.composed && hasCoerce) {
+    const predicate = hasBoolean
+      ? "value !== null && value !== undefined"
+      : "value !== null"
+    return {
+      code: `z.unknown().refine((value): boolean => ${predicate}, { message: "Expected non-null value" }).pipe(${baseCode})`,
+      acceptsNull: false,
+    }
+  }
+  return { code: baseCode, acceptsNull: false }
+}
+
+function mapHeaderSchemaToTypeSet(
+  schema: any,
+  schemaRegistry?: Record<string, unknown>,
+  isOas31 = false,
+  visited = new Set<string>()
+): HeaderTypeSet {
+  if (schema === false) {
+    return {
+      types: new Set(),
+      acceptsNull: false,
+      explicitNull: false,
+      composed: true,
+    }
+  }
+  if (!schema || typeof schema !== "object") {
+    return {
+      types: undefined,
+      acceptsNull: true,
+      explicitNull: false,
+      composed: false,
+    }
+  }
+
+  const constraints: HeaderTypeSet[] = []
+
+  if (typeof schema.$ref === "string") {
+    const refName = extractRefName(schema.$ref)
+    const target = !visited.has(refName) ? schemaRegistry?.[refName] : undefined
+    const nextVisited = new Set(visited)
+    nextVisited.add(refName)
+    const refSet: HeaderTypeSet =
+      target !== undefined
+        ? {
+            ...mapHeaderSchemaToTypeSet(
+              target,
+              schemaRegistry,
+              isOas31,
+              nextVisited
+            ),
+            composed: true,
+          }
+        : { types: new Set(["string"]), acceptsNull: false, composed: true }
+    // OpenAPI 3.0 ignores sibling keywords next to $ref; OpenAPI 3.1 intersects them.
+    if (!isOas31) return refSet
+    constraints.push(refSet)
+  }
+
+  if (schema.const !== undefined) {
+    constraints.push(
+      schema.const === null
+        ? {
+            types: new Set(),
+            acceptsNull: true,
+            explicitNull: true,
+            composed: true,
+          }
+        : {
+            types: new Set([jsValueHeaderKind(schema.const)]),
+            acceptsNull: false,
+            composed: true,
+          }
+    )
+  }
+
+  if (Array.isArray(schema.enum)) {
+    const enumTypes = new Set<HeaderPrimitiveKind>()
+    let enumHasNull = false
+    for (const value of schema.enum) {
+      if (value === null) {
+        enumHasNull = true
+      } else {
+        enumTypes.add(jsValueHeaderKind(value))
+      }
+    }
+    constraints.push({
+      types: enumTypes,
+      acceptsNull: enumHasNull,
+      explicitNull: enumHasNull,
+      composed: false,
+    })
+  }
+
+  if (typeof schema.type === "string") {
+    if (schema.type === "null") {
+      constraints.push({
+        types: new Set(),
+        acceptsNull: true,
+        explicitNull: true,
+        composed: false,
+      })
+    } else {
+      const kind = mapSingleHeaderTypeKind(schema.type)
+      const arrayItems =
+        kind === "array"
+          ? [
+              schema.items !== undefined
+                ? mapHeaderSchemaToTypeSet(
+                    schema.items,
+                    schemaRegistry,
+                    isOas31,
+                    visited
+                  )
+                : {
+                    types: new Set<HeaderPrimitiveKind>(["string"]),
+                    acceptsNull: false,
+                    composed: false,
+                  },
+            ]
+          : undefined
+      constraints.push({
+        types: new Set([kind]),
+        arrayItems,
+        acceptsNull: false,
+        composed: false,
+      })
+    }
+  } else if (Array.isArray(schema.type)) {
+    const types = new Set<HeaderPrimitiveKind>()
+    let hasNull = false
+    for (const memberType of schema.type) {
+      if (memberType === "null") {
+        hasNull = true
+      } else {
+        types.add(mapSingleHeaderTypeKind(memberType))
+      }
+    }
+    const arrayItems = types.has("array")
+      ? [
+          schema.items !== undefined
+            ? mapHeaderSchemaToTypeSet(
+                schema.items,
+                schemaRegistry,
+                isOas31,
+                visited
+              )
+            : {
+                types: new Set<HeaderPrimitiveKind>(["string"]),
+                acceptsNull: false,
+                composed: false,
+              },
+        ]
+      : undefined
+    constraints.push({
+      types,
+      arrayItems,
+      acceptsNull: hasNull,
+      explicitNull: hasNull,
+      composed: true,
+    })
+  }
+
+  if (Array.isArray(schema.allOf)) {
+    const parts = schema.allOf.map((part: any) =>
+      mapHeaderSchemaToTypeSet(part, schemaRegistry, isOas31, visited)
+    )
+    constraints.push(intersectHeaderTypeSets(parts))
+  }
+
+  if (Array.isArray(schema.oneOf)) {
+    const branches = schema.oneOf.map((branch: any) =>
+      mapHeaderSchemaToTypeSet(branch, schemaRegistry, isOas31, visited)
+    )
+    constraints.push(oneOfHeaderTypeSets(branches))
+  }
+
+  if (Array.isArray(schema.anyOf)) {
+    const branches = schema.anyOf.map((branch: any) =>
+      mapHeaderSchemaToTypeSet(branch, schemaRegistry, isOas31, visited)
+    )
+    constraints.push(unionHeaderTypeSets(branches))
+  }
+
+  if (constraints.length === 0) {
+    if (schema.nullable === true) {
+      return {
+        types: new Set(["string"]),
+        acceptsNull: true,
+        explicitNull: true,
+        composed: false,
+      }
+    }
+    return {
+      types: undefined,
+      acceptsNull: true,
+      explicitNull: false,
+      composed: false,
+    }
+  }
+
+  let result =
+    constraints.length === 1
+      ? constraints[0]!
+      : intersectHeaderTypeSets(constraints)
+  if (schema.nullable === true) {
+    result = {
+      ...result,
+      acceptsNull: true,
+      explicitNull: true,
+      ...(result.exclusiveBranches || result.unionBranches
+        ? { outerNullable: true }
+        : {}),
+    }
+  }
+  return result
+}
+
+function mapHeaderToZodType(
+  header: RequestHeader,
+  schemaRegistry?: Record<string, unknown>,
+  isOas31 = false
+): { code: string; acceptsNull: boolean } {
+  return renderHeaderTypeSet(
+    mapHeaderSchemaToTypeSet(header.schema ?? {}, schemaRegistry, isOas31)
+  )
 }
 
 function mapQueryType(param: QueryParam): string {

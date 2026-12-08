@@ -102,8 +102,9 @@ describe("Complex Composition", () => {
     // ComplexValidation has oneOf with allOf inside
     expect(result).toContain("export const ComplexValidation =")
 
-    // data property should be a union of two types
-    expect(result).toContain("data: z.union([Identifiable.merge")
+    // data property should combine Identifiable.merge in an exclusive oneOf union
+    expect(result).toContain("Identifiable.merge")
+    expect(result).toContain("Value must match exactly one schema in oneOf")
     expect(result).toContain('dataType: z.literal("structured")')
     expect(result).toContain('dataType: z.literal("unstructured")')
   })
