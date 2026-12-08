@@ -631,8 +631,8 @@ function buildAllOf(
       ownName,
       mergedRequired
     )
-    // Keep intersection semantics for untyped compositions and inline
-    // references whose component registry is unavailable here.
+    // Keep intersection semantics for untyped compositions and for
+    // references when no component registry is given.
     const source = resolveRefSchema(part, schemaRegistry)
     const objectPart =
       Array.isArray(source?.allOf) ||
@@ -2298,9 +2298,11 @@ function getDiscriminatorRequiredProperties(
   nameMap: Map<string, string> | undefined
 ): Set<string> {
   if (!schemaRegistry || !currentSchemaName) return new Set()
+  // A schema left out of the name map is not generated, so another
+  // declaration may have its raw name.
   const isCurrent = (ref: string) => {
     const refName = extractRefName(ref)
-    return (nameMap?.get(refName) ?? refName) === currentSchemaName
+    return (nameMap ? nameMap.get(refName) : refName) === currentSchemaName
   }
 
   const requiredProperties = new Set<string>()
