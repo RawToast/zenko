@@ -1782,6 +1782,53 @@ describe("operation filtering", () => {
     expect(parses(PetName, "rex")).toBe(true)
     expect(parses(getPet?.response, "rex")).toBe(true)
   })
+
+  test("an inline body ignores discriminators of unselected schemas", async () => {
+    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+    const body = (schema: unknown) => ({
+      requestBody: { content: { "application/json": { schema } } },
+      responses: { "200": { description: "ok" } },
+    })
+    const file = path.join(tempDir, "filtered-discriminator.ts")
+    const filteredSpec = {
+      openapi: "3.0.3",
+      info: { title: "filtered-discriminator", version: "1.0.0" },
+      paths: {
+        "/items": {
+          post: {
+            operationId: "createItem",
+            ...body({
+              type: "object",
+              properties: { kind: { type: "string" }, b: { type: "number" } },
+            }),
+          },
+        },
+        "/pets": { post: { operationId: "createPet", ...body(ref("Pet")) } },
+      },
+      components: {
+        schemas: {
+          CreateItemRequest: {
+            type: "object",
+            properties: { kind: { type: "string", enum: ["a"] } },
+          },
+          Other: {
+            type: "object",
+            properties: { kind: { type: "string", enum: ["b"] } },
+          },
+          Pet: {
+            oneOf: [ref("CreateItemRequest"), ref("Other")],
+            discriminator: { propertyName: "kind" },
+          },
+        },
+      },
+    } as unknown as OpenAPISpec
+    fs.writeFileSync(
+      file,
+      generate(filteredSpec, { operationIds: ["createItem"] })
+    )
+    const { CreateItemRequest } = await load(file)
+    expect(parses(CreateItemRequest, { b: 1 })).toBe(true)
+  })
 })
 
 describe("allOf with validators that cannot be merged", () => {
