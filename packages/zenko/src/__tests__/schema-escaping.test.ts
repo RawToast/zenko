@@ -1946,6 +1946,39 @@ describe("allOf with a part that forbids additional properties", () => {
     expectTypecheck(file)
   })
 
+  test("an inline operation body rejects keys no part declares", async () => {
+    const schema = { allOf: [ref("Strict"), object("b")] }
+    const file = path.join(tempDir, "closed-allof-body.ts")
+    const inlineSpec = {
+      openapi: "3.0.3",
+      info: { title: "closed-allof-body", version: "1.0.0" },
+      paths: {
+        "/items": {
+          post: {
+            operationId: "createItem",
+            requestBody: { content: { "application/json": { schema } } },
+            responses: {
+              "200": {
+                description: "ok",
+                content: { "application/json": { schema } },
+              },
+            },
+          },
+        },
+      },
+      components: {
+        schemas: { Strict: { ...object("a"), additionalProperties: false } },
+      },
+    } as unknown as OpenAPISpec
+    fs.writeFileSync(file, generate(inlineSpec))
+    const { CreateItemRequest, CreateItemResponse200 } = await load(file)
+    for (const body of [CreateItemRequest, CreateItemResponse200]) {
+      expect(parses(body, { a: 1, b: 2 })).toBe(true)
+      expect(parses(body, { a: 1, extra: 2 })).toBe(false)
+    }
+    expectTypecheck(file)
+  })
+
   test("skips a default with a key no part declares", async () => {
     const file = generateInline(
       "closed-allof-default",
