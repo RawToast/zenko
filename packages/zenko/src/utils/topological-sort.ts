@@ -1,4 +1,7 @@
-export function topologicalSort(schemas: Record<string, any>): string[] {
+export function topologicalSort(
+  schemas: Record<string, any>,
+  refSiblings = false
+): string[] {
   const visited = new Set<string>()
   const visiting = new Set<string>()
   const result: string[] = []
@@ -14,7 +17,7 @@ export function topologicalSort(schemas: Record<string, any>): string[] {
 
     // Find dependencies of this schema
     const schema = schemas[name]
-    const dependencies = extractDependencies(schema, "validator")
+    const dependencies = extractDependencies(schema, "validator", refSiblings)
 
     // Visit dependencies first
     for (const dep of dependencies) {
@@ -55,7 +58,8 @@ export function discriminatorMappingRefs(
 
 export function extractDependencies(
   schema: any,
-  scope: "selection" | "validator" = "selection"
+  scope: "selection" | "validator" = "selection",
+  refSiblings = false
 ): string[] {
   const dependencies: string[] = []
 
@@ -65,7 +69,7 @@ export function extractDependencies(
     if (obj.$ref && typeof obj.$ref === "string") {
       const refName = extractRefName(obj.$ref)
       dependencies.push(refName)
-      return
+      if (!refSiblings) return
     }
 
     if (Array.isArray(obj)) {

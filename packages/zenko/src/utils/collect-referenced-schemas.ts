@@ -1,4 +1,4 @@
-import { extractRefName, extractDependencies } from "./topological-sort"
+import { extractDependencies } from "./topological-sort"
 import {
   findContentType,
   normalizeResponseSchema,
@@ -25,7 +25,11 @@ export function collectReferencedSchemas(
   const getDependencies = (schema: any) => {
     if (!schema) return []
     if (dependencyCache.has(schema)) return dependencyCache.get(schema) ?? []
-    const deps = extractDependencies(schema)
+    const deps = extractDependencies(
+      schema,
+      "selection",
+      spec.openapi?.startsWith("3.1")
+    )
     dependencyCache.set(schema, deps)
     return deps
   }
@@ -38,20 +42,12 @@ export function collectReferencedSchemas(
     if (!rawOperation) continue
 
     // Request body schema
+    const content = rawOperation.requestBody?.content
     const requestBody =
-      rawOperation.requestBody?.content?.["application/json"]?.schema
-    if (requestBody?.$ref) {
-      const refName = extractRefName(requestBody.$ref)
-      referenced.add(refName)
-    } else if (requestBody) {
-      // Inline schema - extract dependencies
-      const deps = getDependencies(requestBody)
-      for (const dep of deps) {
-        if (spec.components?.schemas?.[dep]) {
-          referenced.add(dep)
-        }
-      }
-    }
+      content?.["application/json"]?.schema ??
+      content?.["multipart/form-data"]?.schema ??
+      content?.["application/x-www-form-urlencoded"]?.schema
+    for (const dep of getDependencies(requestBody)) referenced.add(dep)
 
     // Response schemas
     const responses = rawOperation.responses || {}
@@ -62,57 +58,19 @@ export function collectReferencedSchemas(
       const contentType = findContentType(content)
       const rawSchema = content[contentType]?.schema
       const responseSchema = normalizeResponseSchema(contentType, rawSchema)
-      if (responseSchema?.$ref) {
-        const refName = extractRefName(responseSchema.$ref)
-        referenced.add(refName)
-      } else if (responseSchema) {
-        // Inline schema - extract dependencies
-        const deps = getDependencies(responseSchema)
-        for (const dep of deps) {
-          if (spec.components?.schemas?.[dep]) {
-            referenced.add(dep)
-          }
-        }
-      }
+      for (const dep of getDependencies(responseSchema)) referenced.add(dep)
     }
 
-    // Query params (from processed operation)
     for (const param of op.queryParams) {
-      if (param.schema?.$ref) {
-        const refName = extractRefName(param.schema.$ref)
-        referenced.add(refName)
-      }
-      // Also check array items
-      if (param.schema?.items?.$ref) {
-        const refName = extractRefName(param.schema.items.$ref)
-        referenced.add(refName)
-      }
+      for (const dep of getDependencies(param.schema)) referenced.add(dep)
     }
-
-    // Request headers (from processed operation)
     for (const header of op.requestHeaders || []) {
-      if (header.schema?.$ref) {
-        const refName = extractRefName(header.schema.$ref)
-        referenced.add(refName)
-      }
-      if (header.schema?.items?.$ref) {
-        const refName = extractRefName(header.schema.items.$ref)
-        referenced.add(refName)
-      }
+      for (const dep of getDependencies(header.schema)) referenced.add(dep)
     }
-
-    // Parameters from raw operation (path/query/header)
-    const parameters = rawOperation.parameters || []
-    for (const param of parameters) {
+    for (const param of rawOperation.parameters || []) {
       const resolvedParam = resolveParameter(param, spec)
-      if (resolvedParam?.schema?.$ref) {
-        const refName = extractRefName(resolvedParam.schema.$ref)
-        referenced.add(refName)
-      }
-      if (resolvedParam?.schema?.items?.$ref) {
-        const refName = extractRefName(resolvedParam.schema.items.$ref)
-        referenced.add(refName)
-      }
+      for (const dep of getDependencies(resolvedParam?.schema))
+        referenced.add(dep)
     }
   }
 

@@ -474,7 +474,8 @@ describe("inline specs", () => {
     expect(parses(EnumSibling, { max: 2 })).toBe(false)
     expect(parses(RefSibling, "a")).toBe(false)
     expect(parses(PrimitiveObject, "a")).toBe(false)
-    expect(parses(RefShape, {})).toBe(false)
+    // This fixture is OpenAPI 3.0, which ignores every $ref sibling.
+    expect(parses(RefShape, {})).toBe(true)
   })
 
   test("an empty open enum accepts every string as unknown", async () => {
@@ -836,7 +837,6 @@ describe("inline specs", () => {
         mapped: { kind: "kitten" },
         openLegacy: "1",
         openUnknown: "Unknown:3",
-        namedEnum: "b",
         anyOfWins: 1,
         overridden: {},
         skippedChild: {},

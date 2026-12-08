@@ -164,3 +164,32 @@ function mapValues<T, U>(
     Object.entries(record).map(([key, value]) => [key, fn(value)])
   )
 }
+
+/** Whether a schema reference needs its own validator in OpenAPI 3.1. */
+export function hasRefSiblings(schema: unknown, isOas31 = false): boolean {
+  if (
+    !isOas31 ||
+    schema === null ||
+    typeof schema !== "object" ||
+    !("$ref" in schema)
+  )
+    return false
+  const annotations = new Set([
+    "$ref",
+    "title",
+    "description",
+    "summary",
+    "default",
+    "example",
+    "examples",
+    "deprecated",
+    "readOnly",
+    "writeOnly",
+    "$id",
+    "$schema",
+    "$comment",
+  ])
+  return Object.keys(schema).some(
+    (key) => !annotations.has(key) && !key.startsWith("x-")
+  )
+}
