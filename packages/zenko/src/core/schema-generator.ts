@@ -3,7 +3,7 @@ import {
   discriminatorMappingRefs,
   extractRefName,
 } from "../utils/topological-sort"
-import { formatPropertyName } from "../utils/property-name"
+import { formatZodPropertyName } from "../utils/property-name"
 import { hasRefSiblings, legacyEnumString } from "../utils/schema-utils"
 
 export type SchemaOptions = {
@@ -165,7 +165,7 @@ export function generateZodSchema(
       .join(", ")
     const members = knownValues
       .filter((value) => typeof value !== "string")
-      .map(buildExactValue)
+      .map((value) => buildExactValue(value, name))
     const unknownString = `z.string().transform((v): \`${p}\${string}\` => \`${p}\${v}\`)`
     // One flat union: chained .or() nests a type per member, which a long
     // numeric enum turns into TS2589. The first two options stay where 0.2.1
@@ -371,13 +371,15 @@ function isStringEnum(values: unknown): values is string[] {
  * Schema compares `const` and `enum` members: arrays by length and items,
  * objects by their full key set.
  */
-function buildExactValue(value: unknown): string {
+function buildExactValue(value: unknown, schemaName?: string): string {
   if (Array.isArray(value)) {
-    return `z.tuple([${value.map(buildExactValue).join(", ")}])`
+    const items = value.map((item) => buildExactValue(item, schemaName))
+    return `z.tuple([${items.join(", ")}])`
   }
   if (value !== null && typeof value === "object") {
     const shape = Object.entries(value).map(
-      ([key, item]) => `${formatPropertyName(key)}: ${buildExactValue(item)}`
+      ([key, item]) =>
+        `${formatZodPropertyName(key, schemaName)}: ${buildExactValue(item, schemaName)}`
     )
     return shape.length === 0
       ? "z.strictObject({})"
@@ -390,13 +392,14 @@ function buildExactValue(value: unknown): string {
  * Builds a Zod type for an OpenAPI `enum`. String enums become `z.enum`;
  * other enums become a union of exact values.
  */
-function buildEnum(values: unknown[]): string {
+function buildEnum(values: unknown[], schemaName?: string): string {
   if (values.length === 0) return "z.never()"
   if (isStringEnum(values)) {
     return `z.enum([${values.map((value) => JSON.stringify(value)).join(", ")}])`
   }
-  if (values.length === 1) return buildExactValue(values[0])
-  return `z.union([${values.map(buildExactValue).join(", ")}])`
+  if (values.length === 1) return buildExactValue(values[0], schemaName)
+  const members = values.map((value) => buildExactValue(value, schemaName))
+  return `z.union([${members.join(", ")}])`
 }
 
 /** `const` narrows the known members of both closed and open enums. */
@@ -471,8 +474,8 @@ function buildFiniteZodType(
         )
   const code =
     values.length === 1 && (!namedEnum || schema.const !== undefined)
-      ? buildExactValue(values[0])
-      : buildEnum(values)
+      ? buildExactValue(values[0], currentSchemaName)
+      : buildEnum(values, currentSchemaName)
   const base = zodBuild(code, values.includes(null))
   if (values.length === 0) return base
   const siblings = { ...schema }
@@ -2336,6 +2339,7 @@ function buildZodObjectExpr(
   for (const [propName, propSchema] of Object.entries(
     schema.properties || {}
   )) {
+    const key = formatZodPropertyName(propName, currentSchemaName)
     const isRequired = requiredProps.has(propName)
     const baseExpr = getZodExprFromSchema(
       propSchema as any,
@@ -2369,7 +2373,7 @@ function buildZodObjectExpr(
           )
         : withOptional
     const finalType = isRequired ? baseType : withDefault
-    properties.push(`  ${formatPropertyName(propName)}: ${finalType},`)
+    properties.push(`  ${key}: ${finalType},`)
   }
 
   const baseObject =

@@ -61,6 +61,49 @@ function parses(parser: Parser | undefined, value: unknown): boolean {
   return parser.safeParse(value).success
 }
 
+describe("unsupported __proto__ fields", () => {
+  const field = { ["__proto__"]: { type: "string" } }
+  const literal = { ["__proto__"]: "value" }
+  const message =
+    'Cannot generate schema "Payload" with property "__proto__". Zod skips this property during object validation.'
+
+  test.each([
+    ["object property", { type: "object", properties: field }, false],
+    ["nested const", { const: [literal] }, false],
+    ["enum member", { enum: [literal] }, false],
+    ["open enum member", { enum: [literal] }, true],
+  ] as const)(
+    "identifies the schema containing the %s",
+    (_, schema, openEnums) => {
+      const spec = {
+        info: {},
+        paths: {},
+        components: { schemas: { Payload: schema } },
+      }
+      expect(() => generate(spec, { openEnums })).toThrow(message)
+    }
+  )
+
+  test("reports a Swagger 2 property after normalization", () => {
+    const spec = {
+      swagger: "2.0",
+      info: {},
+      paths: {},
+      definitions: { Payload: { properties: field } },
+    }
+    expect(() => generate(spec)).toThrow(message)
+  })
+
+  test("allows the same text as a string value", () => {
+    const spec = {
+      info: {},
+      paths: {},
+      components: { schemas: { Tag: { const: "__proto__" } } },
+    }
+    expect(generate(spec)).toContain('z.literal("__proto__")')
+  })
+})
+
 describe("issue #86 spec through the CLI", () => {
   const file = path.join(tempDir, "issue-86.ts")
   execFileSync("bun", [

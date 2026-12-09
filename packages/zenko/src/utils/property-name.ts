@@ -94,6 +94,21 @@ export function formatPropertyName(name: string): string {
   return isValidJSIdentifier(name) ? name : JSON.stringify(name)
 }
 
+export function formatZodPropertyName(
+  name: string,
+  schemaName?: string
+): string {
+  if (name === "__proto__") {
+    const schema = schemaName
+      ? `schema ${JSON.stringify(schemaName)}`
+      : "schema"
+    throw new Error(
+      `Cannot generate ${schema} with property "__proto__". Zod skips this property during object validation.`
+    )
+  }
+  return formatPropertyName(name)
+}
+
 // Names TypeScript rejects as a `const` in a module or as a `type` alias,
 // plus `z`, which would shadow the zod import.
 const reservedSchemaNames = new Set([
