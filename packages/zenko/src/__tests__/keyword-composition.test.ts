@@ -617,4 +617,95 @@ const impossible: Impossible = "a";
     expect(parser("NotNull").safeParse(null).success).toBe(false)
     expect(parser("NotNull").safeParse("a").success).toBe(true)
   })
+  test("open enums validate known and unknown strings before tagging", async () => {
+    const { parser, file } = await compile(
+      {
+        Short: { type: "string", maxLength: 1, enum: ["a", "too-long"] },
+        Composed: {
+          type: "string",
+          maxLength: 1,
+          enum: ["a"],
+          not: { const: "x" },
+        },
+        Holder: {
+          type: "object",
+          properties: {
+            bad: { $ref: "#/components/schemas/Short", default: "too-long" },
+            good: { $ref: "#/components/schemas/Short", default: "Unknown:b" },
+          },
+        },
+      },
+      { openEnums: ["Short", "Composed"] }
+    )
+    expectTypecheck(file)
+    expect(parser("Short").safeParse("too-long").success).toBe(false)
+    expect(parser("Short").safeParse("future").success).toBe(false)
+    expect(parser("Short").parse("a")).toBe("a")
+    expect(parser("Short").parse("b")).toBe("Unknown:b")
+    expect(parser("Composed").safeParse("x").success).toBe(false)
+    expect(parser("Composed").safeParse("yy").success).toBe(false)
+    expect(parser("Composed").parse("b")).toBe("Unknown:b")
+    expect(parser("Holder").parse({})).toEqual({ good: "Unknown:b" })
+  })
+
+  test("open enums apply constraints to real numeric and structured members", async () => {
+    const { parser, file } = await compile(
+      {
+        Small: { type: "integer", maximum: 5, enum: [1, 9] },
+        Object: {
+          type: "object",
+          properties: { count: { type: "integer", maximum: 5 } },
+          enum: [{ count: 1 }, { count: 9 }],
+        },
+        UniqueList: {
+          type: "array",
+          items: { type: "integer" },
+          uniqueItems: true,
+          enum: [
+            [1, 2],
+            [1, 1],
+          ],
+        },
+      },
+      { openEnums: true }
+    )
+    expectTypecheck(file)
+    expect(parser("Small").safeParse(9).success).toBe(false)
+    expect(parser("Small").parse(1)).toBe(1)
+    expect(parser("Small").parse("1")).toBe("1")
+    expect(parser("Small").parse("future")).toBe("Unknown:future")
+    expect(parser("Object").safeParse({ count: 9 }).success).toBe(false)
+    expect(parser("Object").parse({ count: 1 })).toEqual({ count: 1 })
+    expect(parser("Object").parse("future")).toBe("Unknown:future")
+    expect(parser("UniqueList").safeParse([1, 1]).success).toBe(false)
+    expect(parser("UniqueList").parse([1, 2])).toEqual([1, 2])
+  })
+
+  test("finite sibling errors retain property paths and original Zod messages", async () => {
+    const value = { count: 9 }
+    const schema = {
+      type: "object",
+      properties: { count: { type: "integer", maximum: 5 } },
+      enum: [value],
+    }
+    const { parser, file } = await compile({
+      Value: schema,
+      Holder: { type: "object", properties: { value: schema } },
+    })
+    expectTypecheck(file)
+    const expected = z
+      .object({ count: z.number().max(5).int() })
+      .safeParse(value)
+    const actual = parser("Value").safeParse(value)
+    const nested = parser("Holder").safeParse({ value })
+    if (expected.success || actual.success || nested.success)
+      throw new Error("Expected rejection")
+    expect(actual.error.issues).toEqual(expected.error.issues)
+    expect(nested.error.issues).toEqual(
+      expected.error.issues.map((issue) => ({
+        ...issue,
+        path: ["value", ...issue.path],
+      }))
+    )
+  })
 })

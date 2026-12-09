@@ -175,10 +175,31 @@ export function generateZodSchema(
         ? `z.union([\n  z.enum(${knownName}),\n  ${unknownString},\n${members.map((member) => `  ${member},\n`).join("")}])`
         : `z.enum(${knownName}).or(\n  ${unknownString}\n)`
     const acceptsNull = isNullableSchema(schema) || enumValues.includes(null)
-    const openBuild = zodBuild(
+    let openBuild = zodBuild(
       acceptsNull ? `${openEnum}.nullable()` : openEnum,
       acceptsNull
     )
+    const parts = splitApplicators(openEnumSiblings(schema))
+    for (const [index, part] of parts.entries()) {
+      const constraint =
+        index === parts.length - 1
+          ? wrapRequiredKeysGuard(
+              buildUntypedConstraints(
+                part,
+                options,
+                nameMap,
+                schemaRegistry,
+                name,
+                name
+              ),
+              Array.isArray(part.required) ? part.required : []
+            )
+          : buildZodType(part, options, nameMap, schemaRegistry, name, name)
+      if (constraint.code !== ZOD_UNKNOWN.code) {
+        openBuild = validateBeforeParse(openBuild, constraint)
+      }
+    }
+    openBuild = applyNullableExpr(openBuild, schema, options)
     recordNullability(name, openBuild, options)
     return `const ${knownName} = [${known}] as const;\nexport const ${name} = ${openBuild.code};`
   }
@@ -388,6 +409,23 @@ function enumConstValues(schema: {
     : schema.enum.filter((value) => sameJsonValue(value, schema.const))
 }
 
+function openEnumSiblings(
+  schema: Record<string, unknown>
+): Record<string, unknown> {
+  const siblings = { ...schema }
+  // `const` narrows known members. Open enums also accept legacy string
+  // forms, so type-specific constraints must apply only to their own kind.
+  delete siblings.enum
+  delete siblings.const
+  delete siblings.type
+  delete siblings.nullable
+  return siblings
+}
+
+function constraintRefinement(code: string, applies?: string): string {
+  return `.superRefine((value, ctx) => { ${applies ? `if (!(${applies})) return; ` : ""}const result = ${code}.safeParse(value); if (!result.success) { for (const issue of result.error.issues) ctx.addIssue({ ...issue }); } })`
+}
+
 function valueMatchesType(value: unknown, type: unknown): boolean {
   if (Array.isArray(type))
     return type.some((part) => valueMatchesType(value, part))
@@ -478,10 +516,7 @@ function buildFiniteZodType(
   return zodBuild(
     code +
       constraints
-        .map(
-          (constraint) =>
-            `.refine((value) => ${constraint.code}.safeParse(value).success, { message: "Value must satisfy sibling constraints" })`
-        )
+        .map((constraint) => constraintRefinement(constraint.code))
         .join(""),
     intersectionAcceptsNull([
       base.acceptsNull,
@@ -2199,11 +2234,11 @@ function buildUntypedConstraints(
   let code = ZOD_UNKNOWN.code
   const string = buildString(schema, options, ownName)
   if (string !== "z.string()") {
-    code += `.refine((value) => typeof value !== "string" || ${string}.safeParse(value).success)`
+    code += constraintRefinement(string, 'typeof value === "string"')
   }
   const number = buildNumber(schema, options)
   if (number !== "z.number()") {
-    code += `.refine((value) => typeof value !== "number" || ${number}.safeParse(value).success)`
+    code += constraintRefinement(number, 'typeof value === "number"')
   }
   if (hasSiblingArrayConstraints(schema)) {
     const array = buildArrayExpr(
@@ -2213,9 +2248,12 @@ function buildUntypedConstraints(
       schemaRegistry,
       currentSchemaName
     )
-    code += `.refine((value) => !Array.isArray(value) || ${array.code}.safeParse(value).success)`
+    code += constraintRefinement(array.code, "Array.isArray(value)")
   }
-  if (schema.additionalProperties !== undefined) {
+  if (
+    schema.properties !== undefined ||
+    schema.additionalProperties !== undefined
+  ) {
     const object = buildZodObjectExpr(
       schema,
       options,
@@ -2223,7 +2261,10 @@ function buildUntypedConstraints(
       schemaRegistry,
       currentSchemaName
     )
-    code += `.refine((value) => !(typeof value === "object" && value !== null && !Array.isArray(value)) || ${object.code}.safeParse(value).success)`
+    code += constraintRefinement(
+      object.code,
+      'typeof value === "object" && value !== null && !Array.isArray(value)'
+    )
   }
   return zodBuild(code, true)
 }
@@ -2799,14 +2840,31 @@ function namedRejectsValue(
   const name = context.nameMap?.get(refName) ?? refName
   if (opensEnum(name, schema, context.options)) {
     const enumValues = enumConstValues(schema)
-    if (enumIncludes(enumValues, value)) return false
-    return !(
-      typeof value === "string" &&
-      (value.startsWith(context.options.openEnumPrefix) ||
-        enumValues.some(
-          (member: unknown) => legacyEnumString(member) === value
-        ))
-    )
+    const known =
+      enumIncludes(enumValues, value) ||
+      enumValues.some((member) => legacyEnumString(member) === value)
+    // Defaults are output values. Check an unknown tag's original input,
+    // since constraints run before the tag is added by the validator.
+    let input = value
+    if (!known) {
+      if (
+        typeof value !== "string" ||
+        !value.startsWith(context.options.openEnumPrefix)
+      )
+        return true
+      input = value.slice(context.options.openEnumPrefix.length)
+    }
+    const parts = splitApplicators(openEnumSiblings(schema))
+    return parts.some((part, index) => {
+      if (index === parts.length - 1 && !isJsonObject(input)) {
+        const local = { ...part }
+        delete local.properties
+        delete local.additionalProperties
+        delete local.required
+        return rejectsValue(local, input, context)
+      }
+      return rejectsValue(part, input, context)
+    })
   }
   if (schema.$ref || schema.const !== undefined || Array.isArray(schema.enum)) {
     return rejectsValue(schema, value, context)
