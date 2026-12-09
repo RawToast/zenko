@@ -2127,6 +2127,72 @@ describe("allOf with a part that forbids additional properties", () => {
     default: value,
   })
 
+  test("checks defaults against the final shape of a nested strict merge", async () => {
+    const valid = { a: 1, b: "updated", c: 3 }
+    const extra = { ...valid, unknown: 4 }
+    const wrongType = { ...valid, a: "wrong" }
+    const file = generateInline(
+      "nested-strict-default",
+      {
+        Strict: closed("a"),
+        Base: { allOf: [ref("Strict"), object("b")] },
+        Extended: {
+          allOf: [
+            ref("Base"),
+            {
+              type: "object",
+              properties: {
+                b: { type: "string" },
+                c: { type: "number" },
+              },
+            },
+          ],
+        },
+        Holder: {
+          type: "object",
+          properties: {
+            valid: withDefault("Extended", valid),
+            extra: withDefault("Extended", extra),
+            wrongType: withDefault("Extended", wrongType),
+          },
+        },
+      },
+      "3.1.0"
+    )
+    const { Extended, Holder } = await load(file)
+    expect(parses(Extended, valid)).toBe(true)
+    expect(parses(Extended, extra)).toBe(false)
+    expect(parses(Extended, wrongType)).toBe(false)
+    expect(Holder?.safeParse({})).toEqual({ success: true, data: { valid } })
+    expectTypecheck(file)
+  })
+
+  test("keeps a default accepted by a strict object intersected with a refined object", async () => {
+    const valid = { a: 1, b: 2 }
+    const invalid = { ...valid, z: 3 }
+    const file = generateInline(
+      "refined-strict-default",
+      {
+        Strict: closed("a"),
+        Combined: {
+          allOf: [ref("Strict"), { ...object("b"), not: { required: ["z"] } }],
+        },
+        Holder: {
+          type: "object",
+          properties: {
+            valid: withDefault("Combined", valid),
+            invalid: withDefault("Combined", invalid),
+          },
+        },
+      },
+      "3.1.0"
+    )
+    const { Combined, Holder } = await load(file)
+    expect(parses(Combined, valid)).toBe(true)
+    expect(parses(Combined, invalid)).toBe(false)
+    expect(Holder?.safeParse({})).toEqual({ success: true, data: { valid } })
+  })
+
   test("keeps a valid default whose keys another allOf part declares", async () => {
     const file = generateInline(
       "closed-allof-option-default",

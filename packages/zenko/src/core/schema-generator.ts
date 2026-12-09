@@ -3122,6 +3122,80 @@ function unwrapSingleBranchObject(
   return { schema: current, refName: currentRef }
 }
 
+type MergedObjectPart = {
+  properties: Record<string, any>
+  required: Set<string>
+  context: DefaultContext
+  additionalProperties?: unknown
+}
+
+/** Collect the object shapes in merge order so later fields override earlier ones. */
+function collectMergedObjectParts(
+  parts: any[],
+  mergedRequired: Set<string>,
+  context: DefaultContext
+): MergedObjectPart[] | undefined {
+  const objects: MergedObjectPart[] = []
+  for (const part of parts) {
+    const initialRef = part.$ref ? extractRefName(part.$ref) : undefined
+    const resolvedSource = resolveRefSchema(part, context.schemaRegistry)
+    const unwrapped = unwrapSingleBranchObject(
+      resolvedSource,
+      initialRef,
+      context.schemaRegistry
+    )
+    const source = unwrapped.schema
+    const effectiveRef = unwrapped.refName
+    const partContext = effectiveRef
+      ? refContext(effectiveRef, context)
+      : context
+    if (
+      Array.isArray(source?.allOf) &&
+      readBuild(context.options.mergedAllOfs, source, partContext.component) ===
+        true
+    ) {
+      if (effectiveRef && context.seenRefs?.has(effectiveRef)) return undefined
+      const nested = buildAllOfSchemas(source)
+      const required = getMergedRequiredFromAllOfParts(
+        nested,
+        context.schemaRegistry
+      )
+      const inherited = effectiveRef
+        ? namedRequired(effectiveRef, source, context)
+        : mergedRequired
+      for (const key of inherited) required.add(key)
+      const nestedObjects = collectMergedObjectParts(
+        nested,
+        required,
+        partContext
+      )
+      if (!nestedObjects) return undefined
+      objects.push(...nestedObjects)
+      continue
+    }
+    if (!isPlainObjectSchema(source)) return undefined
+    // A referenced part's properties were built when its component was.
+    const partRequired = effectiveRef
+      ? new Set([
+          ...namedRequired(effectiveRef, source, context),
+          ...(initialRef && initialRef !== effectiveRef
+            ? namedRequired(initialRef, resolvedSource, context)
+            : []),
+        ])
+      : new Set([
+          ...mergedRequired,
+          ...(Array.isArray(source.required) ? source.required : []),
+        ])
+    objects.push({
+      properties: source.properties ?? {},
+      required: partRequired,
+      context: partContext,
+      additionalProperties: source.additionalProperties,
+    })
+  }
+  return objects
+}
+
 /**
  * An allOf the generator merged lets the last part that declares a property
  * decide it, and rejects undeclared keys when any part does, while an
@@ -3151,82 +3225,31 @@ function allOfRejectsValue(
   if (parts.length === 1) {
     return rejectsValue(parts[0], value, context, mergedRequired)
   }
-  if (
-    readBuild(context.options.mergedAllOfs, schema, context.component) === false
-  ) {
-    return parts.some((part) =>
-      rejectsValue(part, value, context, mergedRequired)
+  const merged = readBuild(
+    context.options.mergedAllOfs,
+    schema,
+    context.component
+  )
+  const objects =
+    merged === false
+      ? undefined
+      : collectMergedObjectParts(parts, mergedRequired, context)
+  if (!objects) {
+    if (merged === true) return false
+    const keys = new Set(
+      context.allOfKeys?.value === value ? context.allOfKeys.keys : []
     )
-  }
-  const objects: {
-    properties: Record<string, any>
-    required: Set<string>
-    context: DefaultContext
-    additionalProperties?: unknown
-  }[] = []
-  for (const part of parts) {
-    const initialRef = part.$ref ? extractRefName(part.$ref) : undefined
-    const resolvedSource = resolveRefSchema(part, context.schemaRegistry)
-    const unwrapped = unwrapSingleBranchObject(
-      resolvedSource,
-      initialRef,
-      context.schemaRegistry
-    )
-    const source = unwrapped.schema
-    const effectiveRef = unwrapped.refName
-    if (!isPlainObjectSchema(source)) {
-      if (
-        readBuild(context.options.mergedAllOfs, schema, context.component) ===
-        true
-      ) {
-        return false
+    for (const entry of parts) {
+      // A `not` only refines the shape the rest of the part declares.
+      const shape = { ...entry, not: undefined }
+      if (typeof shape.$ref === "string" || !isPlainObjectSchema(shape)) {
+        continue
       }
-      const keys = new Set(
-        context.allOfKeys?.value === value ? context.allOfKeys.keys : []
-      )
-      for (const entry of parts) {
-        // A `not` only refines the shape the rest of the part declares.
-        const shape = { ...entry, not: undefined }
-        if (typeof shape.$ref === "string" || !isPlainObjectSchema(shape)) {
-          continue
-        }
-        for (const key of Object.keys(shape.properties ?? {})) keys.add(key)
-      }
-      const partContext = { ...context, allOfKeys: { value, keys } }
-      return parts.some((entry) =>
-        rejectsValue(entry, value, partContext, mergedRequired)
-      )
+      for (const key of Object.keys(shape.properties ?? {})) keys.add(key)
     }
-    // A referenced part's properties were built when its component was.
-    const partRequired = effectiveRef
-      ? new Set([
-          ...namedRequired(effectiveRef, source, context),
-          ...(initialRef && initialRef !== effectiveRef
-            ? namedRequired(initialRef, resolvedSource, context)
-            : []),
-        ])
-      : new Set([
-          ...mergedRequired,
-          ...(Array.isArray(source.required) ? source.required : []),
-        ])
-    objects.push({
-      properties: source.properties ?? {},
-      required: partRequired,
-      context: effectiveRef ? refContext(effectiveRef, context) : context,
-      additionalProperties: source.additionalProperties,
-    })
-  }
-  if (
-    readBuild(context.options.mergedAllOfs, schema, context.component) === false
-  ) {
-    return objects.some((part) =>
-      objectRejectsValue(
-        part.properties,
-        part.required,
-        value,
-        part.context,
-        part.additionalProperties
-      )
+    const partContext = { ...context, allOfKeys: { value, keys } }
+    return parts.some((entry) =>
+      rejectsValue(entry, value, partContext, mergedRequired)
     )
   }
 
