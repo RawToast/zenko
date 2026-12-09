@@ -5,7 +5,11 @@ import * as path from "path"
 import { afterAll, describe, expect, test } from "bun:test"
 import type { ZodType } from "zod"
 
-import { issue86JsonPath, schemaEdgeCasesYamlPath } from "@zenko/specs"
+import {
+  fireblocksV2YamlPath,
+  issue86JsonPath,
+  schemaEdgeCasesYamlPath,
+} from "@zenko/specs"
 
 import { parseYaml } from "../utils/yaml"
 import { generate, type GenerateOptions, type OpenAPISpec } from "../zenko"
@@ -102,6 +106,26 @@ describe("unsupported __proto__ fields", () => {
     }
     expect(generate(spec)).toContain('z.literal("__proto__")')
   })
+})
+
+test("Fireblocks provider parses an open capability with allOf required fields", async () => {
+  const fireblocks = parseYaml(fs.readFileSync(fireblocksV2YamlPath, "utf8"))
+  const provider = fireblocks.components?.schemas
+    ?.AccountBasedAccessProvider as {
+    example: Record<string, unknown>
+  }
+  const file = path.join(tempDir, "fireblocks-open.ts")
+  fs.writeFileSync(file, generate(fireblocks, { openEnums: true }))
+  const { AccountBasedAccessProvider } = await load(file)
+  expect(AccountBasedAccessProvider?.safeParse(provider.example)).toMatchObject(
+    {
+      success: true,
+      data: { manifest: { capabilities: ["Unknown:SPOT_TRADING"] } },
+    }
+  )
+  const missing = { ...provider.example }
+  delete missing.connected
+  expect(parses(AccountBasedAccessProvider, missing)).toBe(false)
 })
 
 describe("issue #86 spec through the CLI", () => {
