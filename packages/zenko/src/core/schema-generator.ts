@@ -703,12 +703,7 @@ function applyNullableExpr(
   options: SchemaOptions
 ): ZodBuild {
   if (isNullableSchema(schema) && !isNullableBuild(build, options)) {
-    return zodBuild(
-      `${build.code}.nullable()`,
-      true,
-      build.mergeableObject,
-      build.strictObject
-    )
+    return { ...build, code: `${build.code}.nullable()`, acceptsNull: true }
   }
   return build
 }

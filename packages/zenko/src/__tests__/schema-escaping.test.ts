@@ -350,6 +350,35 @@ function generateInline(
 }
 
 describe("inline specs", () => {
+  test("a nullable required-only allOf part preserves the open enum output", async () => {
+    const file = generateInline(
+      "nullable-required-part",
+      {
+        Capability: { type: "string", enum: ["TRADING"] },
+        Provider: {
+          allOf: [
+            {
+              type: "object",
+              properties: {
+                capability: { $ref: "#/components/schemas/Capability" },
+              },
+            },
+            { required: ["capability"], nullable: true },
+          ],
+        },
+      },
+      "3.0.3",
+      { openEnums: true }
+    )
+    const { Provider } = await load(file)
+    expect(Provider?.safeParse({ capability: "SPOT_TRADING" })).toEqual({
+      success: true,
+      data: { capability: "Unknown:SPOT_TRADING" },
+    })
+    expect(parses(Provider, {})).toBe(false)
+    expect(parses(Provider, null)).toBe(false)
+  })
+
   test("a false allOf part keeps its 0.2.1 output", async () => {
     const file = generateInline(
       "false-part",
