@@ -1993,6 +1993,38 @@ describe("allOf with a part that forbids additional properties", () => {
     expectTypecheck(file)
   })
 
+  test("a discriminated option keeps rejecting keys it does not declare", async () => {
+    const file = generateInline("closed-discriminated-option", {
+      Cat: {
+        type: "object",
+        properties: { kind: { type: "string" }, meows: { type: "boolean" } },
+        additionalProperties: false,
+      },
+      Dog: {
+        type: "object",
+        properties: { kind: { type: "string" }, barks: { type: "boolean" } },
+      },
+      Pet: {
+        oneOf: [ref("Cat"), ref("Dog")],
+        discriminator: {
+          propertyName: "kind",
+          mapping: {
+            cat: "#/components/schemas/Cat",
+            dog: "#/components/schemas/Dog",
+          },
+        },
+      },
+    })
+    const { Pet } = await load(file)
+    expect(parses(Pet, { kind: "cat", meows: true })).toBe(true)
+    expect(parses(Pet, { kind: "cat", meows: true, extra: 1 })).toBe(false)
+    expect(Pet?.safeParse({ kind: "dog", barks: true, extra: 1 })).toEqual({
+      success: true,
+      data: { kind: "dog", barks: true },
+    })
+    expectTypecheck(file)
+  })
+
   test("an inline operation body rejects keys no part declares", async () => {
     const schema = { allOf: [ref("Strict"), object("b")] }
     const file = path.join(tempDir, "closed-allof-body.ts")
