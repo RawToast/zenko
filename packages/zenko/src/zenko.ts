@@ -3,6 +3,7 @@ import { extractRefName, topologicalSort } from "./utils/topological-sort"
 import {
   buildSchemaNameMap,
   formatPropertyName,
+  formatZodPropertyName,
   isValidJSIdentifier,
 } from "./utils/property-name"
 import { toCamelCase } from "./utils/string-utils"
@@ -469,7 +470,7 @@ export function generateWithMetadata(
               schemaOptions.optionalType,
               acceptsNull
             )
-        return `    ${formatPropertyName(header.name)}: ${finalType},`
+        return `    ${formatZodPropertyName(header.name, `headerSchemas.${camelCaseOperationId}`)}: ${finalType},`
       })
       .join("\n")
 

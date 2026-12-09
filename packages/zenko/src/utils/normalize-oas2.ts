@@ -328,7 +328,7 @@ function liftOas2Parameter(param: unknown): unknown {
 }
 
 function formDataToSchema(formParams: JsonObject[]): JsonObject {
-  const properties: JsonObject = {}
+  const properties: JsonObject = Object.create(null)
   const required: string[] = []
 
   for (const param of formParams) {
@@ -368,7 +368,7 @@ function rewriteOas2Keywords(value: unknown, keysAreNames = false): unknown {
   }
   if (!isPlainObject(value)) return value
 
-  const result: JsonObject = {}
+  const result: JsonObject = { ...value }
   for (const [key, nested] of Object.entries(value)) {
     if (!keysAreNames && LITERAL_KEYS.has(key)) {
       result[key] = nested
