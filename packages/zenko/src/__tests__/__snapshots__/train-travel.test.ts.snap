@@ -217,51 +217,51 @@ export const securitySchemes = {
 
 // Generated Request Types
 
-export const NewBookingRequest = Booking.and(z.object({
-  links: LinksSelf.and(LinksPagination).optional(),
+export const NewBookingRequest = Booking.merge(z.object({
+  links: LinksSelf.merge(LinksPagination).optional(),
 }));
 
 export type NewBookingRequest = z.infer<typeof NewBookingRequest>;
 
 // Generated Response Types
 
-export const GetStationsResponse200 = WrapperCollection.and(z.object({
+export const GetStationsResponse200 = WrapperCollection.merge(z.object({
   data: z.array(Station).optional(),
-})).and(z.object({
-  links: LinksSelf.and(LinksPagination).optional(),
+})).merge(z.object({
+  links: LinksSelf.merge(LinksPagination).optional(),
 }));
 
 export type GetStationsResponse200 = z.infer<typeof GetStationsResponse200>;
 
-export const GetTripsResponse200 = WrapperCollection.and(z.object({
-  data: z.array(Trip.and(LinksOrigin).and(LinksDestination)).optional(),
-})).and(z.object({
-  links: LinksSelf.and(LinksPagination).optional(),
+export const GetTripsResponse200 = WrapperCollection.merge(z.object({
+  data: z.array(Trip.merge(LinksOrigin).merge(LinksDestination)).optional(),
+})).merge(z.object({
+  links: LinksSelf.merge(LinksPagination).optional(),
 }));
 
 export type GetTripsResponse200 = z.infer<typeof GetTripsResponse200>;
 
-export const GetBookingsResponse200 = WrapperCollection.and(z.object({
+export const GetBookingsResponse200 = WrapperCollection.merge(z.object({
   data: z.array(Booking).optional(),
-})).and(z.object({
-  links: LinksSelf.and(LinksPagination).optional(),
+})).merge(z.object({
+  links: LinksSelf.merge(LinksPagination).optional(),
 }));
 
 export type GetBookingsResponse200 = z.infer<typeof GetBookingsResponse200>;
 
-export const CreateBookingResponse201 = Booking.and(z.object({
+export const CreateBookingResponse201 = Booking.merge(z.object({
   links: LinksSelf.optional(),
 }));
 
 export type CreateBookingResponse201 = z.infer<typeof CreateBookingResponse201>;
 
-export const GetBookingResponse200 = Booking.and(z.object({
+export const GetBookingResponse200 = Booking.merge(z.object({
   links: LinksSelf.optional(),
 }));
 
 export type GetBookingResponse200 = z.infer<typeof GetBookingResponse200>;
 
-export const CreateBookingPaymentResponse200 = BookingPayment.and(z.object({
+export const CreateBookingPaymentResponse200 = BookingPayment.merge(z.object({
   links: LinksBooking.optional(),
 }));
 

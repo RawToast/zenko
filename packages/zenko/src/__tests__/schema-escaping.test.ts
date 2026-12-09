@@ -1782,6 +1782,53 @@ describe("operation filtering", () => {
     expect(parses(PetName, "rex")).toBe(true)
     expect(parses(getPet?.response, "rex")).toBe(true)
   })
+
+  test("an inline body ignores discriminators of unselected schemas", async () => {
+    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+    const body = (schema: unknown) => ({
+      requestBody: { content: { "application/json": { schema } } },
+      responses: { "200": { description: "ok" } },
+    })
+    const file = path.join(tempDir, "filtered-discriminator.ts")
+    const filteredSpec = {
+      openapi: "3.0.3",
+      info: { title: "filtered-discriminator", version: "1.0.0" },
+      paths: {
+        "/items": {
+          post: {
+            operationId: "createItem",
+            ...body({
+              type: "object",
+              properties: { kind: { type: "string" }, b: { type: "number" } },
+            }),
+          },
+        },
+        "/pets": { post: { operationId: "createPet", ...body(ref("Pet")) } },
+      },
+      components: {
+        schemas: {
+          CreateItemRequest: {
+            type: "object",
+            properties: { kind: { type: "string", enum: ["a"] } },
+          },
+          Other: {
+            type: "object",
+            properties: { kind: { type: "string", enum: ["b"] } },
+          },
+          Pet: {
+            oneOf: [ref("CreateItemRequest"), ref("Other")],
+            discriminator: { propertyName: "kind" },
+          },
+        },
+      },
+    } as unknown as OpenAPISpec
+    fs.writeFileSync(
+      file,
+      generate(filteredSpec, { operationIds: ["createItem"] })
+    )
+    const { CreateItemRequest } = await load(file)
+    expect(parses(CreateItemRequest, { b: 1 })).toBe(true)
+  })
 })
 
 describe("allOf with validators that cannot be merged", () => {
@@ -1903,6 +1950,306 @@ describe("allOf with validators that cannot be merged", () => {
     expect(parses(Choice, { left: "a" })).toBe(false)
     expect(parses(Checked, { id: "x", name: "valid" })).toBe(true)
     expect(parses(Checked, { id: "x", name: "reserved" })).toBe(false)
+    expectTypecheck(file)
+  })
+})
+
+describe("allOf with a part that forbids additional properties", () => {
+  const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+  const object = (name: string) => ({
+    type: "object",
+    properties: { [name]: { type: "number" } },
+  })
+
+  test("rejects keys no part declares, whatever the part order", async () => {
+    const file = generateInline("closed-allof", {
+      Strict: { ...object("a"), additionalProperties: false },
+      StrictFirst: { allOf: [ref("Strict"), object("b")] },
+      StrictLast: { allOf: [object("b"), ref("Strict")] },
+      Extended: { allOf: [ref("StrictFirst"), object("c")] },
+      Nested: { allOf: [{ allOf: [ref("Strict"), object("b")] }, object("c")] },
+      Wrapped: {
+        allOf: [{ type: "object", oneOf: [ref("Strict")] }, object("b")],
+      },
+      Open: { allOf: [object("a"), object("b")] },
+    })
+    const { StrictFirst, StrictLast, Extended, Nested, Wrapped, Open } =
+      await load(file)
+    for (const schema of [StrictFirst, StrictLast, Wrapped]) {
+      expect(schema?.safeParse({ a: 1, b: 2 })).toEqual({
+        success: true,
+        data: { a: 1, b: 2 },
+      })
+      expect(parses(schema, { a: 1, extra: 2 })).toBe(false)
+    }
+    for (const schema of [Extended, Nested]) {
+      expect(parses(schema, { a: 1, b: 2, c: 3 })).toBe(true)
+      expect(parses(schema, { a: 1, extra: 2 })).toBe(false)
+    }
+    expect(Open?.safeParse({ a: 1, extra: 2 })).toEqual({
+      success: true,
+      data: { a: 1 },
+    })
+    expectTypecheck(file)
+  })
+
+  test("a discriminated option keeps rejecting keys it does not declare", async () => {
+    const file = generateInline("closed-discriminated-option", {
+      Cat: {
+        type: "object",
+        properties: { kind: { type: "string" }, meows: { type: "boolean" } },
+        additionalProperties: false,
+      },
+      Dog: {
+        type: "object",
+        properties: { kind: { type: "string" }, barks: { type: "boolean" } },
+      },
+      Pet: {
+        oneOf: [ref("Cat"), ref("Dog")],
+        discriminator: {
+          propertyName: "kind",
+          mapping: {
+            cat: "#/components/schemas/Cat",
+            dog: "#/components/schemas/Dog",
+          },
+        },
+      },
+    })
+    const { Pet } = await load(file)
+    expect(parses(Pet, { kind: "cat", meows: true })).toBe(true)
+    expect(parses(Pet, { kind: "cat", meows: true, extra: 1 })).toBe(false)
+    expect(Pet?.safeParse({ kind: "dog", barks: true, extra: 1 })).toEqual({
+      success: true,
+      data: { kind: "dog", barks: true },
+    })
+    expectTypecheck(file)
+  })
+
+  test("an inline operation body rejects keys no part declares", async () => {
+    const schema = { allOf: [ref("Strict"), object("b")] }
+    const file = path.join(tempDir, "closed-allof-body.ts")
+    const inlineSpec = {
+      openapi: "3.0.3",
+      info: { title: "closed-allof-body", version: "1.0.0" },
+      paths: {
+        "/items": {
+          post: {
+            operationId: "createItem",
+            requestBody: { content: { "application/json": { schema } } },
+            responses: {
+              "200": {
+                description: "ok",
+                content: { "application/json": { schema } },
+              },
+            },
+          },
+        },
+      },
+      components: {
+        schemas: { Strict: { ...object("a"), additionalProperties: false } },
+      },
+    } as unknown as OpenAPISpec
+    fs.writeFileSync(file, generate(inlineSpec))
+    const { CreateItemRequest, CreateItemResponse200 } = await load(file)
+    for (const body of [CreateItemRequest, CreateItemResponse200]) {
+      expect(parses(body, { a: 1, b: 2 })).toBe(true)
+      expect(parses(body, { a: 1, extra: 2 })).toBe(false)
+    }
+    expectTypecheck(file)
+  })
+
+  test("skips a default with a key no part declares", async () => {
+    const file = generateInline(
+      "closed-allof-default",
+      {
+        Strict: { ...object("a"), additionalProperties: false },
+        StrictFirst: { allOf: [ref("Strict"), object("b")] },
+        Holder: {
+          type: "object",
+          properties: {
+            valid: { ...ref("StrictFirst"), default: { a: 1, b: 2 } },
+            extra: { ...ref("StrictFirst"), default: { a: 1, extra: 2 } },
+          },
+        },
+      },
+      "3.1.0"
+    )
+    const { Holder } = await load(file)
+    expect(Holder?.safeParse({})).toEqual({
+      success: true,
+      data: { valid: { a: 1, b: 2 } },
+    })
+    expectTypecheck(file)
+  })
+
+  // `x` options that extend a closed part, and a closed part beside an inline
+  // part and a union.
+  const pet = (option: string) => ({
+    oneOf: [ref(option), ref("Other")],
+    discriminator: {
+      propertyName: "kind",
+      mapping: {
+        x: `#/components/schemas/${option}`,
+        y: "#/components/schemas/Other",
+      },
+    },
+  })
+  const closed = (name: string) => ({
+    ...object(name),
+    additionalProperties: false,
+  })
+  const closedParts = {
+    Strict: closed("a"),
+    StrictFirst: { allOf: [ref("Strict"), object("b")] },
+    StrictLast: { allOf: [object("b"), ref("Strict")] },
+    Other: object("c"),
+    FirstPet: pet("StrictFirst"),
+    LastPet: pet("StrictLast"),
+    Refined: {
+      type: "object",
+      not: { required: ["z"] },
+      properties: { c: { type: "string" } },
+      allOf: [ref("StrictFirst")],
+    },
+    ClosedOptions: {
+      allOf: [{ anyOf: [closed("p"), closed("q")] }, object("b")],
+    },
+    Choice: {
+      allOf: [
+        ref("Strict"),
+        object("d"),
+        { anyOf: [object("p"), { properties: { q: { type: "string" } } }] },
+      ],
+    },
+  }
+  const withDefault = (name: string, value: unknown) => ({
+    ...ref(name),
+    default: value,
+  })
+
+  test("checks defaults against the final shape of a nested strict merge", async () => {
+    const valid = { a: 1, b: "updated", c: 3 }
+    const extra = { ...valid, unknown: 4 }
+    const wrongType = { ...valid, a: "wrong" }
+    const file = generateInline(
+      "nested-strict-default",
+      {
+        Strict: closed("a"),
+        Base: { allOf: [ref("Strict"), object("b")] },
+        Extended: {
+          allOf: [
+            ref("Base"),
+            {
+              type: "object",
+              properties: {
+                b: { type: "string" },
+                c: { type: "number" },
+              },
+            },
+          ],
+        },
+        Holder: {
+          type: "object",
+          properties: {
+            valid: withDefault("Extended", valid),
+            extra: withDefault("Extended", extra),
+            wrongType: withDefault("Extended", wrongType),
+          },
+        },
+      },
+      "3.1.0"
+    )
+    const { Extended, Holder } = await load(file)
+    expect(parses(Extended, valid)).toBe(true)
+    expect(parses(Extended, extra)).toBe(false)
+    expect(parses(Extended, wrongType)).toBe(false)
+    expect(Holder?.safeParse({})).toEqual({ success: true, data: { valid } })
+    expectTypecheck(file)
+  })
+
+  test("keeps a default accepted by a strict object intersected with a refined object", async () => {
+    const valid = { a: 1, b: 2 }
+    const invalid = { ...valid, z: 3 }
+    const file = generateInline(
+      "refined-strict-default",
+      {
+        Strict: closed("a"),
+        Combined: {
+          allOf: [ref("Strict"), { ...object("b"), not: { required: ["z"] } }],
+        },
+        Holder: {
+          type: "object",
+          properties: {
+            valid: withDefault("Combined", valid),
+            invalid: withDefault("Combined", invalid),
+          },
+        },
+      },
+      "3.1.0"
+    )
+    const { Combined, Holder } = await load(file)
+    expect(parses(Combined, valid)).toBe(true)
+    expect(parses(Combined, invalid)).toBe(false)
+    expect(Holder?.safeParse({})).toEqual({ success: true, data: { valid } })
+  })
+
+  test("keeps a valid default whose keys another allOf part declares", async () => {
+    const file = generateInline(
+      "closed-allof-option-default",
+      {
+        ...closedParts,
+        Holder: {
+          type: "object",
+          properties: {
+            first: withDefault("FirstPet", { kind: "x", a: 1, b: 2 }),
+            last: withDefault("LastPet", { kind: "x", a: 1, b: 2 }),
+            choice: withDefault("Choice", { a: 1, d: 2 }),
+            refined: withDefault("Refined", { a: 1, b: 2, c: "ok" }),
+          },
+        },
+      },
+      "3.1.0"
+    )
+    const { Holder } = await load(file)
+    const result = Holder?.safeParse({})
+    expect(result).toEqual({
+      success: true,
+      data: {
+        first: { kind: "x", a: 1, b: 2 },
+        last: { kind: "x", a: 1, b: 2 },
+        choice: { a: 1, d: 2 },
+        refined: { a: 1, b: 2, c: "ok" },
+      },
+    })
+    // `.default()` skips validation, so check the defaults themselves.
+    expect(Holder?.safeParse(result?.data).success).toBe(true)
+    expectTypecheck(file)
+  })
+
+  test("skips an invalid default on an allOf with a closed part", async () => {
+    const file = generateInline(
+      "closed-allof-option-invalid-default",
+      {
+        ...closedParts,
+        Holder: {
+          type: "object",
+          properties: {
+            unmapped: withDefault("FirstPet", { kind: "z", a: 1, b: 2 }),
+            closedPartType: withDefault("FirstPet", { kind: "x", a: "bad" }),
+            openPartType: withDefault("FirstPet", { kind: "x", b: "bad" }),
+            otherOption: withDefault("FirstPet", { kind: "y", c: "bad" }),
+            firstUndeclared: withDefault("FirstPet", { kind: "x", z: 1 }),
+            lastUndeclared: withDefault("LastPet", { kind: "x", z: 1 }),
+            choiceUndeclared: withDefault("Choice", { a: 1, d: 2, z: 1 }),
+            choiceOtherBranch: withDefault("Choice", { a: 1, p: 2, q: 3 }),
+            closedOption: withDefault("ClosedOptions", { p: 1, b: 1 }),
+          },
+        },
+      },
+      "3.1.0"
+    )
+    const { Holder } = await load(file)
+    expect(Holder?.safeParse({})).toEqual({ success: true, data: {} })
     expectTypecheck(file)
   })
 })

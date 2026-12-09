@@ -32,7 +32,8 @@ export function generateRequestTypes(
         schema,
         new Set(),
         schemaOptions,
-        nameMap
+        nameMap,
+        spec.components?.schemas
       )
       output.push(generatedSchema)
       output.push("")
@@ -66,7 +67,8 @@ export function generateResponseTypes(
         schema,
         new Set(),
         schemaOptions,
-        nameMap
+        nameMap,
+        spec.components?.schemas
       )
       output.push(generatedSchema)
       output.push("")

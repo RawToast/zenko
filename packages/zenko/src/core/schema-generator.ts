@@ -18,6 +18,8 @@ export type SchemaOptions = {
   openEnumPrefix: string
   /** Named validators that support object merging after removing nullable layers. */
   mergeableObjects?: Set<string>
+  /** Named validators that reject keys their shape does not declare. */
+  strictObjects?: Set<string>
   /** Named schemas already emitted with an outer `.nullable()`. */
   nullableSchemas?: Set<string>
   /** Known null acceptance for named validators already emitted. */
@@ -60,14 +62,16 @@ type ZodBuild = {
   code: string
   acceptsNull: NullAcceptance
   mergeableObject: boolean
+  strictObject: boolean
 }
 
 function zodBuild(
   code: string,
   acceptsNull: NullAcceptance,
-  mergeableObject = false
+  mergeableObject = false,
+  strictObject = false
 ): ZodBuild {
-  return { code, acceptsNull, mergeableObject }
+  return { code, acceptsNull, mergeableObject, strictObject }
 }
 
 const ZOD_UNKNOWN = zodBuild("z.unknown()", true)
@@ -210,6 +214,7 @@ export function generateZodSchema(
     options
   )
   if (build.mergeableObject) options.mergeableObjects?.add(name)
+  if (build.strictObject) options.strictObjects?.add(name)
   recordNullability(name, build, options)
   return `export const ${name} = ${build.code};`
 }
@@ -626,8 +631,8 @@ function buildAllOf(
       ownName,
       mergedRequired
     )
-    // Keep intersection semantics for untyped compositions and inline
-    // references whose component registry is unavailable here.
+    // Keep intersection semantics for untyped compositions and for
+    // references when no component registry is given.
     const source = resolveRefSchema(part, schemaRegistry)
     const objectPart =
       Array.isArray(source?.allOf) ||
@@ -664,11 +669,20 @@ function buildAllOf(
     isNullableBuild(part, options)
       ? `${STRIP_NULLABLE}(${part.code})`
       : part.code
+  const strict = expressions.some((part) => part.strictObject)
+  // `.merge()` keeps only the last part's policy for undeclared keys.
   const merged =
-    unwrap(first) + rest.map((part) => `.merge(${unwrap(part)})`).join("")
+    unwrap(first) +
+    rest.map((part) => `.merge(${unwrap(part)})`).join("") +
+    (strict && !expressions.at(-1)?.strictObject ? ".strict()" : "")
   const nullable =
     !ownNullable && expressions.every((part) => isNullableBuild(part, options))
-  return zodBuild(nullable ? `${merged}.nullable()` : merged, nullable, true)
+  return zodBuild(
+    nullable ? `${merged}.nullable()` : merged,
+    nullable,
+    true,
+    strict
+  )
 }
 
 function applyNullableExpr(
@@ -677,7 +691,12 @@ function applyNullableExpr(
   options: SchemaOptions
 ): ZodBuild {
   if (isNullableSchema(schema) && !isNullableBuild(build, options)) {
-    return zodBuild(`${build.code}.nullable()`, true, build.mergeableObject)
+    return zodBuild(
+      `${build.code}.nullable()`,
+      true,
+      build.mergeableObject,
+      build.strictObject
+    )
   }
   return build
 }
@@ -2030,7 +2049,8 @@ function buildZodType(
     return zodBuild(
       resolvedName,
       acceptsNull,
-      options.mergeableObjects?.has(resolvedName)
+      options.mergeableObjects?.has(resolvedName),
+      options.strictObjects?.has(resolvedName)
     )
   }
 
@@ -2278,9 +2298,11 @@ function getDiscriminatorRequiredProperties(
   nameMap: Map<string, string> | undefined
 ): Set<string> {
   if (!schemaRegistry || !currentSchemaName) return new Set()
+  // A schema left out of the name map is not generated, so another
+  // declaration may have its raw name.
   const isCurrent = (ref: string) => {
     const refName = extractRefName(ref)
-    return (nameMap?.get(refName) ?? refName) === currentSchemaName
+    return (nameMap ? nameMap.get(refName) : refName) === currentSchemaName
   }
 
   const requiredProperties = new Set<string>()
@@ -2386,7 +2408,7 @@ function buildZodObjectExpr(
   }
 
   if (schema.additionalProperties === false) {
-    return zodBuild(`${baseObject}.strict()`, false, true)
+    return zodBuild(`${baseObject}.strict()`, false, true, true)
   }
 
   if (schema.additionalProperties === true) {
@@ -2535,6 +2557,20 @@ type DefaultContext = {
   /** The component whose emission built the schemas being checked. */
   component?: string
   seenRefs?: ReadonlySet<string>
+  /**
+   * The keys that inline object parts of an allOf declare for `value`, while
+   * `value` is checked against one part at a time.
+   */
+  allOfKeys?: { value: unknown; keys: ReadonlySet<string> }
+}
+
+/**
+ * The context for the options of a union. An intersection lets one side
+ * accept a key that the other side rejects, but not a key that a union
+ * option rejects, so the keys of an enclosing allOf do not carry over.
+ */
+function unionContext(context: DefaultContext): DefaultContext {
+  return { ...context, allOfKeys: undefined }
 }
 
 /** The context for checking a component, whose emission built its schemas. */
@@ -2606,9 +2642,19 @@ function rejectsValue(
   if (Array.isArray(schema.allOf))
     return allOfRejectsValue(schema, value, context, extraRequired)
   if (Array.isArray(schema.oneOf)) {
-    return oneOfRejectsValue(schema, value, context, extraRequired)
+    return oneOfRejectsValue(
+      schema,
+      value,
+      unionContext(context),
+      extraRequired
+    )
   }
-  if (Array.isArray(schema.anyOf)) return schema.anyOf.every(rejectsOption)
+  if (Array.isArray(schema.anyOf)) {
+    const optionContext = unionContext(context)
+    return schema.anyOf.every((option: unknown) =>
+      rejectsValue(option, value, optionContext, extraRequired)
+    )
+  }
   if (
     schema.type === "object" ||
     (schema.type === undefined && schema.properties)
@@ -2885,7 +2931,12 @@ function namedRejectsValue(
     return rejectsValue(schema, value, context, discriminatorRequired)
   }
   if (Array.isArray(schema.oneOf) && !schema.$ref) {
-    return oneOfRejectsValue(schema, value, context, discriminatorRequired)
+    return oneOfRejectsValue(
+      schema,
+      value,
+      unionContext(context),
+      discriminatorRequired
+    )
   }
   if (
     Array.isArray(schema.anyOf) &&
@@ -2923,7 +2974,7 @@ function namedRejectsValue(
     return (
       schema.anyOf.length > 0 &&
       schema.anyOf.every((option: unknown) =>
-        rejectsValue(option, value, context, combinedRequired)
+        rejectsValue(option, value, unionContext(context), combinedRequired)
       )
     )
   }
@@ -2943,14 +2994,6 @@ function namedRejectsValue(
   return rejectsValue(schema, value, context, discriminatorRequired)
 }
 
-/**
- * An allOf the generator merged lets the last part that declares a property
- * decide it, while an intersection checks every part on its own. Inline
- * parts share the merged required list, and a referenced part keeps its own.
- * Whatever a merge rejects, an intersection rejects too, so an allOf with no
- * recorded build is checked as a merge. Answers false unless every part is a
- * plain object.
- */
 /**
  * Conservative matcher for `not` default validation: returns `true` only when
  * `value` is guaranteed to satisfy `schema` (so `not: schema` definitely rejects it).
@@ -3079,6 +3122,91 @@ function unwrapSingleBranchObject(
   return { schema: current, refName: currentRef }
 }
 
+type MergedObjectPart = {
+  properties: Record<string, any>
+  required: Set<string>
+  context: DefaultContext
+  additionalProperties?: unknown
+}
+
+/** Collect the object shapes in merge order so later fields override earlier ones. */
+function collectMergedObjectParts(
+  parts: any[],
+  mergedRequired: Set<string>,
+  context: DefaultContext
+): MergedObjectPart[] | undefined {
+  const objects: MergedObjectPart[] = []
+  for (const part of parts) {
+    const initialRef = part.$ref ? extractRefName(part.$ref) : undefined
+    const resolvedSource = resolveRefSchema(part, context.schemaRegistry)
+    const unwrapped = unwrapSingleBranchObject(
+      resolvedSource,
+      initialRef,
+      context.schemaRegistry
+    )
+    const source = unwrapped.schema
+    const effectiveRef = unwrapped.refName
+    const partContext = effectiveRef
+      ? refContext(effectiveRef, context)
+      : context
+    if (
+      Array.isArray(source?.allOf) &&
+      readBuild(context.options.mergedAllOfs, source, partContext.component) ===
+        true
+    ) {
+      if (effectiveRef && context.seenRefs?.has(effectiveRef)) return undefined
+      const nested = buildAllOfSchemas(source)
+      const required = getMergedRequiredFromAllOfParts(
+        nested,
+        context.schemaRegistry
+      )
+      const inherited = effectiveRef
+        ? namedRequired(effectiveRef, source, context)
+        : mergedRequired
+      for (const key of inherited) required.add(key)
+      const nestedObjects = collectMergedObjectParts(
+        nested,
+        required,
+        partContext
+      )
+      if (!nestedObjects) return undefined
+      objects.push(...nestedObjects)
+      continue
+    }
+    if (!isPlainObjectSchema(source)) return undefined
+    // A referenced part's properties were built when its component was.
+    const partRequired = effectiveRef
+      ? new Set([
+          ...namedRequired(effectiveRef, source, context),
+          ...(initialRef && initialRef !== effectiveRef
+            ? namedRequired(initialRef, resolvedSource, context)
+            : []),
+        ])
+      : new Set([
+          ...mergedRequired,
+          ...(Array.isArray(source.required) ? source.required : []),
+        ])
+    objects.push({
+      properties: source.properties ?? {},
+      required: partRequired,
+      context: partContext,
+      additionalProperties: source.additionalProperties,
+    })
+  }
+  return objects
+}
+
+/**
+ * An allOf the generator merged lets the last part that declares a property
+ * decide it, and rejects undeclared keys when any part does, while an
+ * intersection checks every part on its own. Inline parts share the merged
+ * required list, and a referenced part keeps its own. Whatever a merge
+ * rejects, an intersection rejects too, so an allOf with no recorded build
+ * is checked as a merge. When a part is not a plain object, a merge answers
+ * false, and anything else is checked one part at a time. There a key that
+ * an inline object part declares is not undeclared: a merge has it in its
+ * shape, and an intersection accepts a key that one side declares.
+ */
 function allOfRejectsValue(
   schema: any,
   value: unknown,
@@ -3097,76 +3225,31 @@ function allOfRejectsValue(
   if (parts.length === 1) {
     return rejectsValue(parts[0], value, context, mergedRequired)
   }
-  if (
-    readBuild(context.options.mergedAllOfs, schema, context.component) === false
-  ) {
-    return parts.some((part) =>
-      rejectsValue(part, value, context, mergedRequired)
+  const merged = readBuild(
+    context.options.mergedAllOfs,
+    schema,
+    context.component
+  )
+  const objects =
+    merged === false
+      ? undefined
+      : collectMergedObjectParts(parts, mergedRequired, context)
+  if (!objects) {
+    if (merged === true) return false
+    const keys = new Set(
+      context.allOfKeys?.value === value ? context.allOfKeys.keys : []
     )
-  }
-  const objects: {
-    properties: Record<string, any>
-    required: Set<string>
-    context: DefaultContext
-    additionalProperties?: unknown
-  }[] = []
-  for (const part of parts) {
-    const initialRef = part.$ref ? extractRefName(part.$ref) : undefined
-    const resolvedSource = resolveRefSchema(part, context.schemaRegistry)
-    const unwrapped = unwrapSingleBranchObject(
-      resolvedSource,
-      initialRef,
-      context.schemaRegistry
-    )
-    const source = unwrapped.schema
-    const effectiveRef = unwrapped.refName
-    const plainObject =
-      isJsonObject(source) &&
-      (source.type === "object" || isJsonObject(source.properties)) &&
-      !["allOf", "oneOf", "anyOf", "not", "enum", "const"].some(
-        (key) => source[key] !== undefined
-      )
-    if (!plainObject) {
-      if (
-        readBuild(context.options.mergedAllOfs, schema, context.component) ===
-        true
-      ) {
-        return false
+    for (const entry of parts) {
+      // A `not` only refines the shape the rest of the part declares.
+      const shape = { ...entry, not: undefined }
+      if (typeof shape.$ref === "string" || !isPlainObjectSchema(shape)) {
+        continue
       }
-      return parts.some((entry) =>
-        rejectsValue(entry, value, context, mergedRequired)
-      )
+      for (const key of Object.keys(shape.properties ?? {})) keys.add(key)
     }
-    // A referenced part's properties were built when its component was.
-    const partRequired = effectiveRef
-      ? new Set([
-          ...namedRequired(effectiveRef, source, context),
-          ...(initialRef && initialRef !== effectiveRef
-            ? namedRequired(initialRef, resolvedSource, context)
-            : []),
-        ])
-      : new Set([
-          ...mergedRequired,
-          ...(Array.isArray(source.required) ? source.required : []),
-        ])
-    objects.push({
-      properties: source.properties ?? {},
-      required: partRequired,
-      context: effectiveRef ? refContext(effectiveRef, context) : context,
-      additionalProperties: source.additionalProperties,
-    })
-  }
-  if (
-    readBuild(context.options.mergedAllOfs, schema, context.component) === false
-  ) {
-    return objects.some((part) =>
-      objectRejectsValue(
-        part.properties,
-        part.required,
-        value,
-        part.context,
-        part.additionalProperties
-      )
+    const partContext = { ...context, allOfKeys: { value, keys } }
+    return parts.some((entry) =>
+      rejectsValue(entry, value, partContext, mergedRequired)
     )
   }
 
@@ -3195,10 +3278,12 @@ function allOfRejectsValue(
   ) {
     return true
   }
-  const lastPart = objects[objects.length - 1]
-  if (lastPart?.additionalProperties === false) {
-    return Object.keys(value).some((key) => !properties.has(key))
+  if (objects.some((part) => part.additionalProperties === false)) {
+    return Object.keys(value).some(
+      (key) => !properties.has(key) && !declaredByAllOf(key, value, context)
+    )
   }
+  const lastPart = objects[objects.length - 1]
   if (isJsonObject(lastPart?.additionalProperties)) {
     return Object.entries(value).some(
       ([key, item]) =>
@@ -3207,6 +3292,34 @@ function allOfRejectsValue(
     )
   }
   return false
+}
+
+/**
+ * Whether an inline object part of the allOf that `value` is checked against
+ * declares `key`.
+ */
+function declaredByAllOf(
+  key: string,
+  value: unknown,
+  context: DefaultContext
+): boolean {
+  const { allOfKeys } = context
+  return (
+    allOfKeys !== undefined &&
+    allOfKeys.value === value &&
+    allOfKeys.keys.has(key)
+  )
+}
+
+/** An object schema with no composition, `not`, `enum` or `const`. */
+function isPlainObjectSchema(schema: unknown): schema is Record<string, any> {
+  return (
+    isJsonObject(schema) &&
+    (schema.type === "object" || isJsonObject(schema.properties)) &&
+    !["allOf", "oneOf", "anyOf", "not", "enum", "const"].some(
+      (key) => schema[key] !== undefined
+    )
+  )
 }
 
 /** Required names of a component object, including its discriminator. */
@@ -3242,7 +3355,10 @@ function objectRejectsValue(
     return true
   }
   if (additionalProperties === false) {
-    return Object.keys(value).some((key) => !Object.hasOwn(properties, key))
+    return Object.keys(value).some(
+      (key) =>
+        !Object.hasOwn(properties, key) && !declaredByAllOf(key, value, context)
+    )
   }
   if (isJsonObject(additionalProperties)) {
     return Object.entries(value).some(
