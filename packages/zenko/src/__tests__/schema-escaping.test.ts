@@ -2079,6 +2079,112 @@ describe("allOf with a part that forbids additional properties", () => {
       success: true,
       data: { valid: { a: 1, b: 2 } },
     })
+    expectTypecheck(file)
+  })
+
+  // `x` options that extend a closed part, and a closed part beside an inline
+  // part and a union.
+  const pet = (option: string) => ({
+    oneOf: [ref(option), ref("Other")],
+    discriminator: {
+      propertyName: "kind",
+      mapping: {
+        x: `#/components/schemas/${option}`,
+        y: "#/components/schemas/Other",
+      },
+    },
+  })
+  const closed = (name: string) => ({
+    ...object(name),
+    additionalProperties: false,
+  })
+  const closedParts = {
+    Strict: closed("a"),
+    StrictFirst: { allOf: [ref("Strict"), object("b")] },
+    StrictLast: { allOf: [object("b"), ref("Strict")] },
+    Other: object("c"),
+    FirstPet: pet("StrictFirst"),
+    LastPet: pet("StrictLast"),
+    Refined: {
+      type: "object",
+      not: { required: ["z"] },
+      properties: { c: { type: "string" } },
+      allOf: [ref("StrictFirst")],
+    },
+    ClosedOptions: {
+      allOf: [{ anyOf: [closed("p"), closed("q")] }, object("b")],
+    },
+    Choice: {
+      allOf: [
+        ref("Strict"),
+        object("d"),
+        { anyOf: [object("p"), { properties: { q: { type: "string" } } }] },
+      ],
+    },
+  }
+  const withDefault = (name: string, value: unknown) => ({
+    ...ref(name),
+    default: value,
+  })
+
+  test("keeps a valid default whose keys another allOf part declares", async () => {
+    const file = generateInline(
+      "closed-allof-option-default",
+      {
+        ...closedParts,
+        Holder: {
+          type: "object",
+          properties: {
+            first: withDefault("FirstPet", { kind: "x", a: 1, b: 2 }),
+            last: withDefault("LastPet", { kind: "x", a: 1, b: 2 }),
+            choice: withDefault("Choice", { a: 1, d: 2 }),
+            refined: withDefault("Refined", { a: 1, b: 2, c: "ok" }),
+          },
+        },
+      },
+      "3.1.0"
+    )
+    const { Holder } = await load(file)
+    const result = Holder?.safeParse({})
+    expect(result).toEqual({
+      success: true,
+      data: {
+        first: { kind: "x", a: 1, b: 2 },
+        last: { kind: "x", a: 1, b: 2 },
+        choice: { a: 1, d: 2 },
+        refined: { a: 1, b: 2, c: "ok" },
+      },
+    })
+    // `.default()` skips validation, so check the defaults themselves.
+    expect(Holder?.safeParse(result?.data).success).toBe(true)
+    expectTypecheck(file)
+  })
+
+  test("skips an invalid default on an allOf with a closed part", async () => {
+    const file = generateInline(
+      "closed-allof-option-invalid-default",
+      {
+        ...closedParts,
+        Holder: {
+          type: "object",
+          properties: {
+            unmapped: withDefault("FirstPet", { kind: "z", a: 1, b: 2 }),
+            closedPartType: withDefault("FirstPet", { kind: "x", a: "bad" }),
+            openPartType: withDefault("FirstPet", { kind: "x", b: "bad" }),
+            otherOption: withDefault("FirstPet", { kind: "y", c: "bad" }),
+            firstUndeclared: withDefault("FirstPet", { kind: "x", z: 1 }),
+            lastUndeclared: withDefault("LastPet", { kind: "x", z: 1 }),
+            choiceUndeclared: withDefault("Choice", { a: 1, d: 2, z: 1 }),
+            choiceOtherBranch: withDefault("Choice", { a: 1, p: 2, q: 3 }),
+            closedOption: withDefault("ClosedOptions", { p: 1, b: 1 }),
+          },
+        },
+      },
+      "3.1.0"
+    )
+    const { Holder } = await load(file)
+    expect(Holder?.safeParse({})).toEqual({ success: true, data: {} })
+    expectTypecheck(file)
   })
 })
 
