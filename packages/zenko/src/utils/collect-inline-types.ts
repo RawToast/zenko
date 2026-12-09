@@ -1,5 +1,9 @@
 import { GeneratedNames } from "./generated-names"
-import { findContentType, normalizeResponseSchema } from "./schema-utils"
+import {
+  hasRefSiblings,
+  findContentType,
+  normalizeResponseSchema,
+} from "./schema-utils"
 import {
   buildOperationLookup,
   type OperationLookupSpec,
@@ -60,7 +64,13 @@ export function collectInlineRequestTypes(
 
       // Generate if it's not a simple $ref (those are already handled)
       // This includes allOf, oneOf, anyOf, and complex inline schemas
-      if (!schema.$ref || schema.allOf || schema.oneOf || schema.anyOf) {
+      if (
+        !schema.$ref ||
+        hasRefSiblings(schema, spec.openapi?.startsWith("3.1")) ||
+        schema.allOf ||
+        schema.oneOf ||
+        schema.anyOf
+      ) {
         requestTypesToGenerate.set(typeName, schema)
       }
     }
@@ -126,7 +136,13 @@ export function collectInlineResponseTypes(
 
         // Generate if it's not a simple $ref (those are already handled)
         // This includes allOf, oneOf, anyOf, and complex inline schemas
-        if (!schema.$ref || schema.allOf || schema.oneOf || schema.anyOf) {
+        if (
+          !schema.$ref ||
+          hasRefSiblings(schema, spec.openapi?.startsWith("3.1")) ||
+          schema.allOf ||
+          schema.oneOf ||
+          schema.anyOf
+        ) {
           const typeName = names.inline(op.operationId, `Response${statusCode}`)
           responseTypesToGenerate.set(typeName, schema)
         }

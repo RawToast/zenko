@@ -3,6 +3,7 @@ import { extractRefName } from "../utils/topological-sort"
 import { capitalize } from "../utils/string-utils"
 import { isErrorStatus, mapStatusToIdentifier } from "../utils/http-status"
 import {
+  hasRefSiblings,
   findContentType,
   normalizeResponseSchema,
   resolveParameter,
@@ -37,6 +38,7 @@ export function parseOperations(
   options: { names?: GeneratedNames; operationIds?: Set<string> } = {}
 ): ParsedOperation[] {
   const operations: ParsedOperation[] = []
+  const isOas31 = spec.openapi?.startsWith("3.1") === true
   const names = options.names ?? new GeneratedNames([], nameMap?.values() ?? [])
 
   if (spec.paths) {
@@ -54,7 +56,7 @@ export function parseOperations(
         )
           continue
         const pathParams = extractPathParams(path)
-        const requestType = getRequestType(operation, nameMap, names)
+        const requestType = getRequestType(operation, nameMap, names, isOas31)
         const {
           successResponse,
           errors,
@@ -66,7 +68,8 @@ export function parseOperations(
           operation,
           (operation as { operationId: string }).operationId,
           nameMap,
-          names
+          names,
+          isOas31
         )
         const resolvedParameters = collectParameters(pathItem, operation, spec)
         const requestHeaders = getRequestHeaders(resolvedParameters)
@@ -112,7 +115,7 @@ export function parseOperations(
         )
           continue
         const pathParams = extractPathParams(path)
-        const requestType = getRequestType(operation, nameMap, names)
+        const requestType = getRequestType(operation, nameMap, names, isOas31)
         const {
           successResponse,
           errors,
@@ -124,7 +127,8 @@ export function parseOperations(
           operation,
           (operation as { operationId: string }).operationId,
           nameMap,
-          names
+          names,
+          isOas31
         )
         const resolvedParameters = collectParameters(
           webhookItem,
@@ -218,12 +222,13 @@ function extractPathParams(path: string): PathParam[] {
 function getRequestType(
   operation: any,
   nameMap: Map<string, string> | undefined,
-  names: GeneratedNames
+  names: GeneratedNames,
+  isOas31: boolean
 ): string | undefined {
   const requestBodySchema = getRequestBodySchema(operation)
   if (!requestBodySchema) return undefined
 
-  if (requestBodySchema.$ref) {
+  if (requestBodySchema.$ref && !hasRefSiblings(requestBodySchema, isOas31)) {
     const refName = extractRefName(requestBodySchema.$ref)
     return nameMap?.get(refName) || refName
   }
@@ -269,7 +274,8 @@ function getResponseTypes(
   operation: any,
   operationId: string,
   nameMap: Map<string, string> | undefined,
-  names: GeneratedNames
+  names: GeneratedNames,
+  isOas31: boolean
 ): {
   successResponse?: string
   errors?: OperationErrorGroup
@@ -327,7 +333,7 @@ function getResponseTypes(
 
   const inlineErrorTypes: Record<string, unknown> = {}
   const errorTypes = errorEntries.map(({ code, schema }) => {
-    const referencedType = resolveResponseType(schema, nameMap)
+    const referencedType = resolveResponseType(schema, nameMap, isOas31)
     if (referencedType !== undefined) {
       return { code, typeName: referencedType }
     }
@@ -350,7 +356,8 @@ function getResponseTypes(
     successCodes,
     operationId,
     nameMap,
-    names
+    names,
+    isOas31
   )
   const errorResponses = errorTypes.length
     ? Object.fromEntries(
@@ -384,14 +391,15 @@ function buildSuccessResponsesMap(
   successCodes: Map<string, unknown>,
   operationId: string,
   nameMap: Map<string, string> | undefined,
-  names: GeneratedNames
+  names: GeneratedNames,
+  isOas31: boolean
 ): OperationResponseMap | undefined {
   if (successCodes.size === 0) return undefined
 
   const map: OperationResponseMap = {}
   for (const [code, schema] of successCodes) {
     map[code] =
-      resolveResponseType(schema, nameMap) ??
+      resolveResponseType(schema, nameMap, isOas31) ??
       names.inline(operationId, `Response${code}`)
   }
   return map
@@ -413,12 +421,13 @@ function selectSuccessResponse(
 
 function resolveResponseType(
   schema: any,
-  nameMap?: Map<string, string>
+  nameMap: Map<string, string> | undefined,
+  isOas31: boolean
 ): string | undefined {
   if (typeof schema === "string") {
     return schema
   }
-  if (schema.$ref) {
+  if (schema.$ref && !hasRefSiblings(schema, isOas31)) {
     const refName = extractRefName(schema.$ref)
     return nameMap?.get(refName) || refName
   }

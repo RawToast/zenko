@@ -4,10 +4,12 @@ import {
   extractRefName,
 } from "../utils/topological-sort"
 import { formatPropertyName } from "../utils/property-name"
-import { legacyEnumString } from "../utils/schema-utils"
+import { hasRefSiblings, legacyEnumString } from "../utils/schema-utils"
 
 export type SchemaOptions = {
   names?: GeneratedNames
+  /** OpenAPI 3.1 schema references apply sibling validation keywords. */
+  isOas31?: boolean
   strictDates: boolean
   strictNumeric: boolean
   dateTimeOffset: boolean | string[]
@@ -106,14 +108,16 @@ function opensEnum(
   schema: any,
   options: SchemaOptions
 ): schema is { enum: unknown[] } {
-  if (!Array.isArray(schema?.enum) || !isOpenEnum(name, options.openEnums)) {
+  if (
+    schema?.$ref ||
+    !Array.isArray(schema?.enum) ||
+    !isOpenEnum(name, options.openEnums)
+  ) {
     return false
   }
   // An enum whose only member is null stays closed.
-  return (
-    schema.enum.length === 0 ||
-    schema.enum.some((value: unknown) => value !== null)
-  )
+  const values = enumConstValues(schema)
+  return values.length === 0 || values.some((value) => value !== null)
 }
 
 /**
@@ -150,7 +154,7 @@ export function generateZodSchema(
   generatedTypes.add(name)
 
   if (opensEnum(name, schema, options)) {
-    const enumValues: unknown[] = schema.enum
+    const enumValues = enumConstValues(schema)
     const knownValues = enumValues.filter((value) => value !== null)
     const knownName = options.names?.enumKnown(name) ?? `${name}Known`
     const p = escapeTemplateText(options.openEnumPrefix)
@@ -171,10 +175,31 @@ export function generateZodSchema(
         ? `z.union([\n  z.enum(${knownName}),\n  ${unknownString},\n${members.map((member) => `  ${member},\n`).join("")}])`
         : `z.enum(${knownName}).or(\n  ${unknownString}\n)`
     const acceptsNull = isNullableSchema(schema) || enumValues.includes(null)
-    const openBuild = zodBuild(
+    let openBuild = zodBuild(
       acceptsNull ? `${openEnum}.nullable()` : openEnum,
       acceptsNull
     )
+    const parts = splitApplicators(openEnumSiblings(schema))
+    for (const [index, part] of parts.entries()) {
+      const constraint =
+        index === parts.length - 1
+          ? wrapRequiredKeysGuard(
+              buildUntypedConstraints(
+                part,
+                options,
+                nameMap,
+                schemaRegistry,
+                name,
+                name
+              ),
+              Array.isArray(part.required) ? part.required : []
+            )
+          : buildZodType(part, options, nameMap, schemaRegistry, name, name)
+      if (constraint.code !== ZOD_UNKNOWN.code) {
+        openBuild = validateBeforeParse(openBuild, constraint)
+      }
+    }
+    openBuild = applyNullableExpr(openBuild, schema, options)
     recordNullability(name, openBuild, options)
     return `const ${knownName} = [${known}] as const;\nexport const ${name} = ${openBuild.code};`
   }
@@ -207,20 +232,6 @@ function buildNamedZodType(
   nameMap?: Map<string, string>,
   schemaRegistry?: Record<string, unknown>
 ): ZodBuild {
-  if (Array.isArray(schema.enum)) {
-    return zodBuild(buildEnum(schema.enum), schema.enum.includes(null))
-  }
-
-  // The builders below ignore an object or array const. OpenAPI 3.0 ignores
-  // keywords next to $ref.
-  if (
-    schema.const !== null &&
-    typeof schema.const === "object" &&
-    !schema.$ref
-  ) {
-    return zodBuild(buildExactValue(schema.const), false)
-  }
-
   // A discriminator requires its property on the option itself, not on
   // objects nested in its properties.
   const discriminatorRequired = getDiscriminatorRequiredProperties(
@@ -228,6 +239,29 @@ function buildNamedZodType(
     name,
     nameMap
   )
+
+  if (schema.$ref) {
+    return buildZodType(
+      schema,
+      options,
+      nameMap,
+      schemaRegistry,
+      name,
+      name,
+      discriminatorRequired
+    )
+  }
+  if (schema.const !== undefined || Array.isArray(schema.enum)) {
+    return buildFiniteZodType(
+      schema,
+      options,
+      nameMap,
+      schemaRegistry,
+      name,
+      name,
+      true
+    )
+  }
 
   if (schema.allOf && Array.isArray(schema.allOf)) {
     return buildAllOf(
@@ -279,7 +313,10 @@ function buildNamedZodType(
     )
   }
 
-  if (schema.type === "object" || schema.properties) {
+  if (
+    schema.type === "object" ||
+    (schema.type === undefined && schema.properties)
+  ) {
     return buildZodObjectExpr(
       schema,
       options,
@@ -354,11 +391,138 @@ function buildExactValue(value: unknown): string {
  * other enums become a union of exact values.
  */
 function buildEnum(values: unknown[]): string {
+  if (values.length === 0) return "z.never()"
   if (isStringEnum(values)) {
     return `z.enum([${values.map((value) => JSON.stringify(value)).join(", ")}])`
   }
   if (values.length === 1) return buildExactValue(values[0])
   return `z.union([${values.map(buildExactValue).join(", ")}])`
+}
+
+/** `const` narrows the known members of both closed and open enums. */
+function enumConstValues(schema: {
+  enum: unknown[]
+  const?: unknown
+}): unknown[] {
+  return schema.const === undefined
+    ? schema.enum
+    : schema.enum.filter((value) => sameJsonValue(value, schema.const))
+}
+
+function openEnumSiblings(
+  schema: Record<string, unknown>
+): Record<string, unknown> {
+  const siblings = { ...schema }
+  // `const` narrows known members. Open enums also accept legacy string
+  // forms, so type-specific constraints must apply only to their own kind.
+  delete siblings.enum
+  delete siblings.const
+  delete siblings.type
+  delete siblings.nullable
+  return siblings
+}
+
+function constraintRefinement(code: string, applies?: string): string {
+  return `.superRefine((value, ctx) => { ${applies ? `if (!(${applies})) return; ` : ""}const result = ${code}.safeParse(value); if (!result.success) { for (const issue of result.error.issues) ctx.addIssue({ ...issue }); } })`
+}
+
+function valueMatchesType(value: unknown, type: unknown): boolean {
+  if (Array.isArray(type))
+    return type.some((part) => valueMatchesType(value, part))
+  if (type === "integer") return Number.isInteger(value)
+  return jsValueJsonKind(value) === type
+}
+
+function splitApplicators(schema: any): Record<string, unknown>[] {
+  const siblings = { ...schema }
+  const parts: Record<string, unknown>[] = []
+  for (const keyword of ["allOf", "anyOf", "oneOf", "not"]) {
+    if (siblings[keyword] !== undefined) {
+      parts.push({
+        [keyword]: siblings[keyword],
+        discriminator: schema.discriminator,
+      })
+      delete siblings[keyword]
+    }
+  }
+  return [...parts, siblings]
+}
+
+/** Keep literal schemas intact so Zod can still extract discriminators. */
+function buildFiniteZodType(
+  schema: any,
+  options: SchemaOptions,
+  nameMap?: Map<string, string>,
+  schemaRegistry?: Record<string, unknown>,
+  currentSchemaName?: string,
+  ownName?: string,
+  namedEnum = false
+): ZodBuild {
+  const candidates: unknown[] = Array.isArray(schema.enum)
+    ? enumConstValues(schema)
+    : [schema.const]
+  const values =
+    schema.type === undefined
+      ? candidates
+      : candidates.filter(
+          (value) =>
+            valueMatchesType(value, schema.type) ||
+            (!options.isOas31 && Array.isArray(schema.enum) && value === null)
+        )
+  const code =
+    values.length === 1 && (!namedEnum || schema.const !== undefined)
+      ? buildExactValue(values[0])
+      : buildEnum(values)
+  const base = zodBuild(code, values.includes(null))
+  if (values.length === 0) return base
+  const siblings = { ...schema }
+  delete siblings.const
+  delete siblings.enum
+  delete siblings.nullable
+  // Avoid redundant type refinements on ordinary literal discriminators.
+  if (
+    !siblings.properties &&
+    siblings.additionalProperties === undefined &&
+    !hasSiblingArrayConstraints(siblings) &&
+    values.every((value) => valueMatchesType(value, siblings.type))
+  ) {
+    delete siblings.type
+  }
+  // Each applicator and the local constraints must apply independently.
+  // Passing them together to a union builder would drop the local checks.
+  const allowNull =
+    !options.isOas31 && Array.isArray(schema.enum) && values.includes(null)
+  const parts = splitApplicators(siblings)
+  const constraints = parts
+    .map((part, index) => {
+      const build = buildZodType(
+        part,
+        options,
+        nameMap,
+        schemaRegistry,
+        currentSchemaName,
+        ownName
+      )
+      // Only the local type restriction gets 3.0's explicit-null exemption.
+      // Applicators such as `not` still decide whether null is valid.
+      return allowNull &&
+        index === parts.length - 1 &&
+        build.acceptsNull !== true
+        ? zodBuild(`${build.code}.nullable()`, true)
+        : build
+    })
+    .filter((part) => part.code !== ZOD_UNKNOWN.code)
+  if (constraints.length === 0) return base
+  return zodBuild(
+    code +
+      constraints
+        .map((constraint) => constraintRefinement(constraint.code))
+        .join(""),
+    intersectionAcceptsNull([
+      base.acceptsNull,
+      ...constraints.map((part) => part.acceptsNull),
+    ])
+  )
 }
 
 /** Escapes text for use inside a template literal or template type. */
@@ -689,6 +853,13 @@ function wrapArrayTypeGuard(build: ZodBuild): ZodBuild {
   return zodBuild(
     `((schema) => schema.pipe(z.custom<unknown extends z.output<typeof schema> ? unknown[] : (z.output<typeof schema> extends infer U ? (U extends readonly unknown[] ? U : never) : never)>((value) => ({}).toString.call(value) === "[object Array]", { message: "Expected array" })))(${build.code})`,
     false
+  )
+}
+
+function validateBeforeParse(base: ZodBuild, constraint: ZodBuild): ZodBuild {
+  return zodBuild(
+    `((base, constraint) => z.custom<z.input<typeof base> & z.input<typeof constraint>>().superRefine((value, ctx) => { const result = constraint.safeParse(value); if (!result.success) { for (const issue of result.error.issues) ctx.addIssue({ ...issue }); } }).transform((value): z.input<typeof base> => value).pipe(base))(${base.code}, ${constraint.code})`,
+    intersectionAcceptsNull([base.acceptsNull, constraint.acceptsNull])
   )
 }
 
@@ -1243,7 +1414,8 @@ function buildOneOf(
         schema.oneOf,
         discriminator,
         mapping,
-        schemaRegistry
+        schemaRegistry,
+        options.isOas31
       )
     : { schemas: schema.oneOf, hasUnmapped: false }
 
@@ -1509,13 +1681,21 @@ function schemaReferencesName(
   targetName: string,
   schemaRegistry?: Record<string, unknown>,
   nameMap?: Map<string, string>,
+  isOas31 = false,
   visited = new Set<unknown>()
 ): boolean {
   if (!schema || visited.has(schema)) return false
   visited.add(schema)
 
   const references = (part: unknown) =>
-    schemaReferencesName(part, targetName, schemaRegistry, nameMap, visited)
+    schemaReferencesName(
+      part,
+      targetName,
+      schemaRegistry,
+      nameMap,
+      isOas31,
+      visited
+    )
   const referencesTarget = (ref: string) => {
     const name = extractRefName(ref)
     return (
@@ -1523,7 +1703,10 @@ function schemaReferencesName(
       references(schemaRegistry?.[name])
     )
   }
-  if (schema.$ref) return referencesTarget(schema.$ref)
+  if (schema.$ref) {
+    const found = referencesTarget(schema.$ref)
+    if (found || !isOas31) return found
+  }
 
   return (
     ["allOf", "oneOf", "anyOf"].some(
@@ -1572,25 +1755,28 @@ function extractDiscriminatorValuesFromSchema(
   schema: any,
   discriminator: string,
   schemaRegistry?: Record<string, unknown>,
+  isOas31 = false,
   visited = new Set<unknown>()
 ): DiscriminatorValue[] {
   if (!schema || typeof schema !== "object" || visited.has(schema)) return []
   visited.add(schema)
 
+  const values: DiscriminatorValue[] = []
   if (schema.$ref && typeof schema.$ref === "string") {
     const refName = extractRefName(schema.$ref)
     const resolvedSchema = schemaRegistry?.[refName]
-    return resolvedSchema
+    const referenced = resolvedSchema
       ? extractDiscriminatorValuesFromSchema(
           resolvedSchema,
           discriminator,
           schemaRegistry,
+          isOas31,
           visited
         )
       : []
+    if (!isOas31) return referenced
+    values.push(...referenced)
   }
-
-  const values: DiscriminatorValue[] = []
   const propSchema = schema.properties?.[discriminator]
   if (propSchema) {
     const propConst = (propSchema as { const?: unknown }).const
@@ -1615,6 +1801,7 @@ function extractDiscriminatorValuesFromSchema(
           part,
           discriminator,
           schemaRegistry,
+          isOas31,
           visited
         )
       )
@@ -1627,8 +1814,12 @@ function extractDiscriminatorValuesFromSchema(
 function buildMappedDiscriminatorSchema(
   schema: any,
   discriminator: string,
-  mappedValue: DiscriminatorValue
+  mappedValue: DiscriminatorValue,
+  schemaRegistry?: Record<string, unknown>
 ): any {
+  const resolved = resolveRefSchema(schema, schemaRegistry)
+  const property =
+    schema.properties?.[discriminator] ?? resolved?.properties?.[discriminator]
   return {
     allOf: [
       schema,
@@ -1636,6 +1827,8 @@ function buildMappedDiscriminatorSchema(
         type: "object",
         properties: {
           [discriminator]: {
+            ...(property?.$ref ? {} : property),
+            enum: undefined,
             const: mappedValue,
           },
         },
@@ -1649,7 +1842,8 @@ function applyDiscriminatorMapping(
   schemas: any[],
   discriminator: string,
   mapping: Map<string, DiscriminatorMappingEntry>,
-  schemaRegistry?: Record<string, unknown>
+  schemaRegistry?: Record<string, unknown>,
+  isOas31 = false
 ): { schemas: any[]; hasUnmapped: boolean } {
   const oneOfRefNames = new Set<string>()
   for (const part of schemas) {
@@ -1673,7 +1867,8 @@ function applyDiscriminatorMapping(
         ...extractDiscriminatorValuesFromSchema(
           part,
           discriminator,
-          schemaRegistry
+          schemaRegistry,
+          isOas31
         )
       )
     } else {
@@ -1681,7 +1876,8 @@ function applyDiscriminatorMapping(
         ...extractDiscriminatorValuesFromSchema(
           part,
           discriminator,
-          schemaRegistry
+          schemaRegistry,
+          isOas31
         )
       )
     }
@@ -1696,7 +1892,12 @@ function applyDiscriminatorMapping(
 
     for (const value of uniqueValues) {
       mappedSchemas.push(
-        buildMappedDiscriminatorSchema(part, discriminator, value)
+        buildMappedDiscriminatorSchema(
+          part,
+          discriminator,
+          value,
+          schemaRegistry
+        )
       )
     }
   }
@@ -1706,7 +1907,12 @@ function applyDiscriminatorMapping(
     const refSchema = { $ref: mappedEntry.ref }
     for (const value of mappedEntry.values) {
       mappedSchemas.push(
-        buildMappedDiscriminatorSchema(refSchema, discriminator, value)
+        buildMappedDiscriminatorSchema(
+          refSchema,
+          discriminator,
+          value,
+          schemaRegistry
+        )
       )
     }
   }
@@ -1772,6 +1978,35 @@ function buildZodType(
   inheritedRequired?: Set<string>
 ): ZodBuild {
   if (schema.$ref) {
+    if (options.isOas31 && Object.keys(schema).length > 1) {
+      const siblings = { ...schema }
+      delete siblings.$ref
+      const reference = buildZodType(
+        { $ref: schema.$ref },
+        options,
+        nameMap,
+        schemaRegistry,
+        currentSchemaName
+      )
+      let result = reference
+      for (const part of splitApplicators(siblings)) {
+        const constraint = buildZodType(
+          part,
+          options,
+          nameMap,
+          schemaRegistry,
+          currentSchemaName,
+          ownName,
+          inheritedRequired
+        )
+        if (constraint.code === ZOD_UNKNOWN.code) continue
+        result =
+          part.properties !== undefined
+            ? wrapSafeIntersection(result, constraint)
+            : validateBeforeParse(result, constraint)
+      }
+      return result
+    }
     const refName = extractRefName(schema.$ref)
     const resolvedName = nameMap?.get(refName) || refName
     const acceptsNull = options.schemaNullAcceptance?.get(resolvedName)
@@ -1782,7 +2017,8 @@ function buildZodType(
           schemaRegistry?.[refName],
           currentSchemaName,
           schemaRegistry,
-          nameMap
+          nameMap,
+          options.isOas31
         ))
     ) {
       // Add explicit type annotation to prevent 'any' type inference with circular refs
@@ -1795,16 +2031,15 @@ function buildZodType(
     )
   }
 
-  if (schema.const !== undefined) {
-    return zodBuild(buildExactValue(schema.const), schema.const === null)
-  }
-
-  if (Array.isArray(schema.enum)) {
-    const code =
-      schema.enum.length === 1
-        ? buildExactValue(schema.enum[0])
-        : buildEnum(schema.enum)
-    return zodBuild(code, schema.enum.includes(null))
+  if (schema.const !== undefined || Array.isArray(schema.enum)) {
+    return buildFiniteZodType(
+      schema,
+      options,
+      nameMap,
+      schemaRegistry,
+      currentSchemaName,
+      ownName
+    )
   }
 
   if (schema.not) {
@@ -1884,7 +2119,11 @@ function buildZodType(
   }
 
   // Check for object with properties (including those without explicit type)
-  if (schema.type === "object" || schema.properties || schema.allOf) {
+  if (
+    schema.type === "object" ||
+    (schema.type === undefined && schema.properties) ||
+    schema.allOf
+  ) {
     return buildZodObjectExpr(
       schema,
       options,
@@ -1960,10 +2199,74 @@ function buildZodType(
       return zodBuild(buildInteger(schema, options), false)
     default:
       if (Array.isArray(schema.required) && schema.required.length > 0) {
-        return wrapRequiredKeysGuard(ZOD_UNKNOWN, schema.required)
+        return wrapRequiredKeysGuard(
+          buildUntypedConstraints(
+            schema,
+            options,
+            nameMap,
+            schemaRegistry,
+            currentSchemaName,
+            ownName
+          ),
+          schema.required
+        )
       }
-      return ZOD_UNKNOWN
+      return buildUntypedConstraints(
+        schema,
+        options,
+        nameMap,
+        schemaRegistry,
+        currentSchemaName,
+        ownName
+      )
   }
+}
+
+/** Keywords without `type` constrain only values of their applicable kind. */
+function buildUntypedConstraints(
+  schema: any,
+  options: SchemaOptions,
+  nameMap?: Map<string, string>,
+  schemaRegistry?: Record<string, unknown>,
+  currentSchemaName?: string,
+  ownName?: string
+): ZodBuild {
+  let code = ZOD_UNKNOWN.code
+  const string = buildString(schema, options, ownName)
+  if (string !== "z.string()") {
+    code += constraintRefinement(string, 'typeof value === "string"')
+  }
+  const number = buildNumber(schema, options)
+  if (number !== "z.number()") {
+    code += constraintRefinement(number, 'typeof value === "number"')
+  }
+  if (hasSiblingArrayConstraints(schema)) {
+    const array = buildArrayExpr(
+      schema,
+      options,
+      nameMap,
+      schemaRegistry,
+      currentSchemaName
+    )
+    code += constraintRefinement(array.code, "Array.isArray(value)")
+  }
+  if (
+    schema.properties !== undefined ||
+    schema.additionalProperties !== undefined
+  ) {
+    const object = buildZodObjectExpr(
+      schema,
+      options,
+      nameMap,
+      schemaRegistry,
+      currentSchemaName
+    )
+    code += constraintRefinement(
+      object.code,
+      'typeof value === "object" && value !== null && !Array.isArray(value)'
+    )
+  }
+  return zodBuild(code, true)
 }
 
 function getDiscriminatorRequiredProperties(
@@ -2259,6 +2562,11 @@ function rejectsValue(
     rejectsValue(option, value, context, extraRequired)
 
   if (typeof schema.$ref === "string") {
+    if (context.options.isOas31) {
+      const siblings = { ...schema }
+      delete siblings.$ref
+      if (splitApplicators(siblings).some(rejectsOption)) return true
+    }
     const refName = extractRefName(schema.$ref)
     const target = context.schemaRegistry?.[refName]
     if (!isJsonObject(target) || context.seenRefs?.has(refName)) return false
@@ -2269,8 +2577,21 @@ function rejectsValue(
       refContext(refName, context)
     )
   }
-  if (schema.const !== undefined) return !sameJsonValue(schema.const, value)
-  if (Array.isArray(schema.enum)) return !enumIncludes(schema.enum, value)
+  if (schema.const !== undefined || Array.isArray(schema.enum)) {
+    if (schema.const !== undefined && !sameJsonValue(schema.const, value))
+      return true
+    if (Array.isArray(schema.enum) && !enumIncludes(schema.enum, value))
+      return true
+    const siblings = { ...schema }
+    delete siblings.const
+    delete siblings.enum
+    const parts = splitApplicators(siblings)
+    return (
+      value === null && !context.options.isOas31 && Array.isArray(schema.enum)
+        ? parts.slice(0, -1)
+        : parts
+    ).some(rejectsOption)
+  }
   if (schema.not) {
     if (definitelyMatchesNot(schema.not, value, context)) return true
     const baseSchema = { ...schema }
@@ -2284,7 +2605,10 @@ function rejectsValue(
     return oneOfRejectsValue(schema, value, context, extraRequired)
   }
   if (Array.isArray(schema.anyOf)) return schema.anyOf.every(rejectsOption)
-  if (schema.type === "object" || schema.properties) {
+  if (
+    schema.type === "object" ||
+    (schema.type === undefined && schema.properties)
+  ) {
     return objectRejectsValue(
       schema.properties ?? {},
       new Set([...(schema.required ?? []), ...extraRequired]),
@@ -2304,18 +2628,50 @@ function rejectsValue(
 
   switch (schema.type) {
     case "string":
-      return schema.format !== "binary" && typeof value !== "string"
+      return (
+        schema.format !== "binary" &&
+        (typeof value !== "string" ||
+          stringConstraintsRejectValue(schema, value, context.options))
+      )
     case "boolean":
       return typeof value !== "boolean"
     case "null":
       return value !== null
     case "number":
-      return typeof value !== "number"
+      return (
+        typeof value !== "number" ||
+        numericConstraintsRejectValue(schema, value, context.options)
+      )
     case "integer":
-      return !Number.isInteger(value)
+      return (
+        typeof value !== "number" ||
+        !Number.isInteger(value) ||
+        numericConstraintsRejectValue(schema, value, context.options)
+      )
     case "array":
       return arrayRejectsValue(schema, value, context)
     default:
+      if (isJsonObject(value) && schema.additionalProperties !== undefined) {
+        return objectRejectsValue(
+          {},
+          new Set(schema.required ?? []),
+          value,
+          context,
+          schema.additionalProperties
+        )
+      }
+      if (
+        typeof value === "string" &&
+        stringConstraintsRejectValue(schema, value, context.options)
+      )
+        return true
+      if (
+        typeof value === "number" &&
+        numericConstraintsRejectValue(schema, value, context.options)
+      )
+        return true
+      if (Array.isArray(value) && hasSiblingArrayConstraints(schema))
+        return arrayRejectsValue(schema, value, context)
       if (
         Array.isArray(schema.required) &&
         schema.required.length > 0 &&
@@ -2328,6 +2684,65 @@ function rejectsValue(
       }
       return false
   }
+}
+
+function stringConstraintsRejectValue(
+  schema: any,
+  value: string,
+  options: SchemaOptions
+): boolean {
+  if (!options.strictNumeric) return false
+  // buildString returns these format validators before adding length/pattern.
+  if (
+    options.strictDates &&
+    ["date-time", "date", "time", "duration"].includes(schema.format)
+  )
+    return false
+  return (
+    (typeof schema.minLength === "number" && value.length < schema.minLength) ||
+    (typeof schema.maxLength === "number" && value.length > schema.maxLength) ||
+    (typeof schema.pattern === "string" &&
+      !new RegExp(schema.pattern).test(value))
+  )
+}
+
+function numericConstraintsRejectValue(
+  schema: any,
+  value: number,
+  options: SchemaOptions
+): boolean {
+  if (!options.strictNumeric) return false
+  if (typeof schema.minimum === "number") {
+    if (
+      schema.exclusiveMinimum === true
+        ? value <= schema.minimum
+        : value < schema.minimum
+    )
+      return true
+  } else if (
+    typeof schema.exclusiveMinimum === "number" &&
+    value <= schema.exclusiveMinimum
+  )
+    return true
+  if (typeof schema.maximum === "number") {
+    if (
+      schema.exclusiveMaximum === true
+        ? value >= schema.maximum
+        : value > schema.maximum
+    )
+      return true
+  } else if (
+    typeof schema.exclusiveMaximum === "number" &&
+    value >= schema.exclusiveMaximum
+  )
+    return true
+  return (
+    typeof schema.multipleOf === "number" &&
+    schema.multipleOf !== 0 &&
+    Math.abs(
+      value / schema.multipleOf - Math.round(value / schema.multipleOf)
+    ) >= Number.EPSILON
+  )
 }
 
 function oneOfRejectsValue(
@@ -2357,7 +2772,8 @@ function oneOfRejectsValue(
         schema.oneOf,
         discriminator,
         buildDiscriminatorMapping(schema.discriminator),
-        context.schemaRegistry
+        context.schemaRegistry,
+        context.options.isOas31
       ).schemas
     : schema.oneOf
   const missingRequired = getMissingRequiredKeys(
@@ -2423,22 +2839,35 @@ function namedRejectsValue(
   if (value === null && isNullableSchema(schema)) return false
   const name = context.nameMap?.get(refName) ?? refName
   if (opensEnum(name, schema, context.options)) {
-    if (enumIncludes(schema.enum, value)) return false
-    return !(
-      typeof value === "string" &&
-      (value.startsWith(context.options.openEnumPrefix) ||
-        schema.enum.some(
-          (member: unknown) => legacyEnumString(member) === value
-        ))
-    )
+    const enumValues = enumConstValues(schema)
+    const known =
+      enumIncludes(enumValues, value) ||
+      enumValues.some((member) => legacyEnumString(member) === value)
+    // Defaults are output values. Check an unknown tag's original input,
+    // since constraints run before the tag is added by the validator.
+    let input = value
+    if (!known) {
+      if (
+        typeof value !== "string" ||
+        !value.startsWith(context.options.openEnumPrefix)
+      )
+        return true
+      input = value.slice(context.options.openEnumPrefix.length)
+    }
+    const parts = splitApplicators(openEnumSiblings(schema))
+    return parts.some((part, index) => {
+      if (index === parts.length - 1 && !isJsonObject(input)) {
+        const local = { ...part }
+        delete local.properties
+        delete local.additionalProperties
+        delete local.required
+        return rejectsValue(local, input, context)
+      }
+      return rejectsValue(part, input, context)
+    })
   }
-  if (Array.isArray(schema.enum)) return !enumIncludes(schema.enum, value)
-  if (
-    schema.const !== null &&
-    typeof schema.const === "object" &&
-    !schema.$ref
-  ) {
-    return !sameJsonValue(schema.const, value)
+  if (schema.$ref || schema.const !== undefined || Array.isArray(schema.enum)) {
+    return rejectsValue(schema, value, context)
   }
   const discriminatorRequired = getDiscriminatorRequiredProperties(
     context.schemaRegistry,
@@ -2494,7 +2923,10 @@ function namedRejectsValue(
       )
     )
   }
-  if (schema.type === "object" || schema.properties) {
+  if (
+    schema.type === "object" ||
+    (schema.type === undefined && schema.properties)
+  ) {
     return objectRejectsValue(
       schema.properties ?? {},
       namedRequired(refName, schema, context),
@@ -2527,6 +2959,12 @@ function definitelyMatchesNot(
 ): boolean {
   if (!isJsonObject(schema)) return false
   if (typeof schema.$ref === "string") {
+    if (hasRefSiblings(schema, context.options.isOas31)) {
+      const siblings = { ...schema }
+      delete siblings.$ref
+      if (!definitelyMatchesNot(siblings, value, context, seenRefs))
+        return false
+    }
     const refName = extractRefName(schema.$ref)
     if (seenRefs.has(refName)) return false
     const target = context.schemaRegistry?.[refName]
@@ -2654,6 +3092,13 @@ function allOfRejectsValue(
   for (const key of extraRequired) mergedRequired.add(key)
   if (parts.length === 1) {
     return rejectsValue(parts[0], value, context, mergedRequired)
+  }
+  if (
+    readBuild(context.options.mergedAllOfs, schema, context.component) === false
+  ) {
+    return parts.some((part) =>
+      rejectsValue(part, value, context, mergedRequired)
+    )
   }
   const objects: {
     properties: Record<string, any>
@@ -2837,6 +3282,16 @@ function arrayRejectsValue(
   context: DefaultContext
 ): boolean {
   if (!Array.isArray(value)) return true
+  if (typeof schema.minItems === "number" && value.length < schema.minItems)
+    return true
+  if (typeof schema.maxItems === "number" && value.length > schema.maxItems)
+    return true
+  if (
+    schema.uniqueItems &&
+    isPrimitiveLike(schema.items) &&
+    new Set(value).size !== value.length
+  )
+    return true
   return value.some((item) => rejectsValue(schema.items, item, context))
 }
 

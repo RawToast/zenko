@@ -1318,7 +1318,7 @@ describe("applyDefaultModifier behavior", () => {
     expect(result).toContain(".default(null)")
   })
 
-  test("should NOT emit .default(null) when OpenAPI type lists null but validator does not (#89)", () => {
+  test("should emit .default(null) only when the generated validator accepts it (#89)", () => {
     const generatedTypes = new Set<string>()
     const closedEnum = generateZodSchema(
       "ClosedEnumBox",
@@ -1352,7 +1352,7 @@ describe("applyDefaultModifier behavior", () => {
       generatedTypes,
       defaultOptions
     )
-    expect(objectUnion).not.toContain(".default(null)")
+    expect(objectUnion).toContain(".default(null)")
 
     const excludesNull = generateZodSchema(
       "ExcludesNullBox",

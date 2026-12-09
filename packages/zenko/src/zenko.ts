@@ -205,6 +205,7 @@ export function generateWithMetadata(
   }
 
   spec = inlineResponseRefs(normalizeSpecForSchemaVersion(spec, schemaVersion))
+  schemaOptions.isOas31 = spec.openapi?.startsWith("3.1") === true
 
   output.push('import { z } from "zod";')
 
@@ -286,9 +287,10 @@ export function generateWithMetadata(
     output.push("")
 
     // Sort schemas by dependencies (topological sort)
-    const sortedSchemas = topologicalSort(spec.components.schemas).filter(
-      (name) => schemasToGenerate.has(name)
-    )
+    const sortedSchemas = topologicalSort(
+      spec.components.schemas,
+      schemaOptions.isOas31
+    ).filter((name) => schemasToGenerate.has(name))
 
     for (const name of sortedSchemas) {
       const schema = spec.components.schemas[name]
