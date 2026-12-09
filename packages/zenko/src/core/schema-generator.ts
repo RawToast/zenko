@@ -63,6 +63,8 @@ type ZodBuild = {
   acceptsNull: NullAcceptance
   mergeableObject: boolean
   strictObject: boolean
+  /** Present when this schema only checks that the raw input has these keys. */
+  requiredKeysOnly?: string[]
 }
 
 function zodBuild(
@@ -659,9 +661,19 @@ function buildAllOf(
   }
 
   if (!merges) {
-    return zodBuild(
-      first.code + rest.map((part) => `.and(${part.code})`).join(""),
+    // A required-only part echoes the raw input. Check it before parsing so
+    // its output can't conflict with values transformed by the other parts.
+    const [base, ...others] = expressions.filter(
+      (part) => !part.requiredKeysOnly
+    )
+    const intersection = zodBuild(
+      (base ?? ZOD_UNKNOWN).code +
+        others.map((part) => `.and(${part.code})`).join(""),
       intersectionAcceptsNull(expressions.map((part) => part.acceptsNull))
+    )
+    return wrapRequiredKeysGuard(
+      intersection,
+      expressions.flatMap((part) => part.requiredKeysOnly ?? [])
     )
   }
 
@@ -691,12 +703,7 @@ function applyNullableExpr(
   options: SchemaOptions
 ): ZodBuild {
   if (isNullableSchema(schema) && !isNullableBuild(build, options)) {
-    return zodBuild(
-      `${build.code}.nullable()`,
-      true,
-      build.mergeableObject,
-      build.strictObject
-    )
+    return { ...build, code: `${build.code}.nullable()`, acceptsNull: true }
   }
   return build
 }
@@ -1407,10 +1414,13 @@ function wrapRequiredKeysGuard(build: ZodBuild, keys: string[]): ZodBuild {
         `(({}).hasOwnProperty.call(value, ${JSON.stringify(key)}) && (value as { [k: string]: unknown })[${JSON.stringify(key)}] !== undefined)`
     )
     .join(" && ")
-  return zodBuild(
+  const guarded = zodBuild(
     `((base) => z.custom<z.input<typeof base>>().refine((value) => !(typeof value === "object" && value !== null && ({}).toString.call(value) !== "[object Array]") || (${checks}), { message: "Missing required properties" }).pipe(base))(${build.code})`,
     build.acceptsNull
   )
+  return build.code === ZOD_UNKNOWN.code
+    ? { ...guarded, requiredKeysOnly: keys }
+    : guarded
 }
 
 function buildOneOf(

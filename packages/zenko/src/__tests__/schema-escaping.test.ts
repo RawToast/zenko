@@ -5,7 +5,11 @@ import * as path from "path"
 import { afterAll, describe, expect, test } from "bun:test"
 import type { ZodType } from "zod"
 
-import { issue86JsonPath, schemaEdgeCasesYamlPath } from "@zenko/specs"
+import {
+  fireblocksV2YamlPath,
+  issue86JsonPath,
+  schemaEdgeCasesYamlPath,
+} from "@zenko/specs"
 
 import { parseYaml } from "../utils/yaml"
 import { generate, type GenerateOptions, type OpenAPISpec } from "../zenko"
@@ -102,6 +106,26 @@ describe("unsupported __proto__ fields", () => {
     }
     expect(generate(spec)).toContain('z.literal("__proto__")')
   })
+})
+
+test("Fireblocks provider parses an open capability with allOf required fields", async () => {
+  const fireblocks = parseYaml(fs.readFileSync(fireblocksV2YamlPath, "utf8"))
+  const provider = fireblocks.components?.schemas
+    ?.AccountBasedAccessProvider as {
+    example: Record<string, unknown>
+  }
+  const file = path.join(tempDir, "fireblocks-open.ts")
+  fs.writeFileSync(file, generate(fireblocks, { openEnums: true }))
+  const { AccountBasedAccessProvider } = await load(file)
+  expect(AccountBasedAccessProvider?.safeParse(provider.example)).toMatchObject(
+    {
+      success: true,
+      data: { manifest: { capabilities: ["Unknown:SPOT_TRADING"] } },
+    }
+  )
+  const missing = { ...provider.example }
+  delete missing.connected
+  expect(parses(AccountBasedAccessProvider, missing)).toBe(false)
 })
 
 describe("issue #86 spec through the CLI", () => {
@@ -326,6 +350,35 @@ function generateInline(
 }
 
 describe("inline specs", () => {
+  test("a nullable required-only allOf part preserves the open enum output", async () => {
+    const file = generateInline(
+      "nullable-required-part",
+      {
+        Capability: { type: "string", enum: ["TRADING"] },
+        Provider: {
+          allOf: [
+            {
+              type: "object",
+              properties: {
+                capability: { $ref: "#/components/schemas/Capability" },
+              },
+            },
+            { required: ["capability"], nullable: true },
+          ],
+        },
+      },
+      "3.0.3",
+      { openEnums: true }
+    )
+    const { Provider } = await load(file)
+    expect(Provider?.safeParse({ capability: "SPOT_TRADING" })).toEqual({
+      success: true,
+      data: { capability: "Unknown:SPOT_TRADING" },
+    })
+    expect(parses(Provider, {})).toBe(false)
+    expect(parses(Provider, null)).toBe(false)
+  })
+
   test("a false allOf part keeps its 0.2.1 output", async () => {
     const file = generateInline(
       "false-part",
