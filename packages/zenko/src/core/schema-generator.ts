@@ -2557,6 +2557,20 @@ type DefaultContext = {
   /** The component whose emission built the schemas being checked. */
   component?: string
   seenRefs?: ReadonlySet<string>
+  /**
+   * The keys that inline object parts of an allOf declare for `value`, while
+   * `value` is checked against one part at a time.
+   */
+  allOfKeys?: { value: unknown; keys: ReadonlySet<string> }
+}
+
+/**
+ * The context for the options of a union. An intersection lets one side
+ * accept a key that the other side rejects, but not a key that a union
+ * option rejects, so the keys of an enclosing allOf do not carry over.
+ */
+function unionContext(context: DefaultContext): DefaultContext {
+  return { ...context, allOfKeys: undefined }
 }
 
 /** The context for checking a component, whose emission built its schemas. */
@@ -2628,9 +2642,19 @@ function rejectsValue(
   if (Array.isArray(schema.allOf))
     return allOfRejectsValue(schema, value, context, extraRequired)
   if (Array.isArray(schema.oneOf)) {
-    return oneOfRejectsValue(schema, value, context, extraRequired)
+    return oneOfRejectsValue(
+      schema,
+      value,
+      unionContext(context),
+      extraRequired
+    )
   }
-  if (Array.isArray(schema.anyOf)) return schema.anyOf.every(rejectsOption)
+  if (Array.isArray(schema.anyOf)) {
+    const optionContext = unionContext(context)
+    return schema.anyOf.every((option: unknown) =>
+      rejectsValue(option, value, optionContext, extraRequired)
+    )
+  }
   if (
     schema.type === "object" ||
     (schema.type === undefined && schema.properties)
@@ -2907,7 +2931,12 @@ function namedRejectsValue(
     return rejectsValue(schema, value, context, discriminatorRequired)
   }
   if (Array.isArray(schema.oneOf) && !schema.$ref) {
-    return oneOfRejectsValue(schema, value, context, discriminatorRequired)
+    return oneOfRejectsValue(
+      schema,
+      value,
+      unionContext(context),
+      discriminatorRequired
+    )
   }
   if (
     Array.isArray(schema.anyOf) &&
@@ -2945,7 +2974,7 @@ function namedRejectsValue(
     return (
       schema.anyOf.length > 0 &&
       schema.anyOf.every((option: unknown) =>
-        rejectsValue(option, value, context, combinedRequired)
+        rejectsValue(option, value, unionContext(context), combinedRequired)
       )
     )
   }
@@ -3099,7 +3128,10 @@ function unwrapSingleBranchObject(
  * intersection checks every part on its own. Inline parts share the merged
  * required list, and a referenced part keeps its own. Whatever a merge
  * rejects, an intersection rejects too, so an allOf with no recorded build
- * is checked as a merge. Answers false unless every part is a plain object.
+ * is checked as a merge. When a part is not a plain object, a merge answers
+ * false, and anything else is checked one part at a time. There a key that
+ * an inline object part declares is not undeclared: a merge has it in its
+ * shape, and an intersection accepts a key that one side declares.
  */
 function allOfRejectsValue(
   schema: any,
@@ -3142,21 +3174,27 @@ function allOfRejectsValue(
     )
     const source = unwrapped.schema
     const effectiveRef = unwrapped.refName
-    const plainObject =
-      isJsonObject(source) &&
-      (source.type === "object" || isJsonObject(source.properties)) &&
-      !["allOf", "oneOf", "anyOf", "not", "enum", "const"].some(
-        (key) => source[key] !== undefined
-      )
-    if (!plainObject) {
+    if (!isPlainObjectSchema(source)) {
       if (
         readBuild(context.options.mergedAllOfs, schema, context.component) ===
         true
       ) {
         return false
       }
+      const keys = new Set(
+        context.allOfKeys?.value === value ? context.allOfKeys.keys : []
+      )
+      for (const entry of parts) {
+        // A `not` only refines the shape the rest of the part declares.
+        const shape = { ...entry, not: undefined }
+        if (typeof shape.$ref === "string" || !isPlainObjectSchema(shape)) {
+          continue
+        }
+        for (const key of Object.keys(shape.properties ?? {})) keys.add(key)
+      }
+      const partContext = { ...context, allOfKeys: { value, keys } }
       return parts.some((entry) =>
-        rejectsValue(entry, value, context, mergedRequired)
+        rejectsValue(entry, value, partContext, mergedRequired)
       )
     }
     // A referenced part's properties were built when its component was.
@@ -3218,7 +3256,9 @@ function allOfRejectsValue(
     return true
   }
   if (objects.some((part) => part.additionalProperties === false)) {
-    return Object.keys(value).some((key) => !properties.has(key))
+    return Object.keys(value).some(
+      (key) => !properties.has(key) && !declaredByAllOf(key, value, context)
+    )
   }
   const lastPart = objects[objects.length - 1]
   if (isJsonObject(lastPart?.additionalProperties)) {
@@ -3229,6 +3269,34 @@ function allOfRejectsValue(
     )
   }
   return false
+}
+
+/**
+ * Whether an inline object part of the allOf that `value` is checked against
+ * declares `key`.
+ */
+function declaredByAllOf(
+  key: string,
+  value: unknown,
+  context: DefaultContext
+): boolean {
+  const { allOfKeys } = context
+  return (
+    allOfKeys !== undefined &&
+    allOfKeys.value === value &&
+    allOfKeys.keys.has(key)
+  )
+}
+
+/** An object schema with no composition, `not`, `enum` or `const`. */
+function isPlainObjectSchema(schema: unknown): schema is Record<string, any> {
+  return (
+    isJsonObject(schema) &&
+    (schema.type === "object" || isJsonObject(schema.properties)) &&
+    !["allOf", "oneOf", "anyOf", "not", "enum", "const"].some(
+      (key) => schema[key] !== undefined
+    )
+  )
 }
 
 /** Required names of a component object, including its discriminator. */
@@ -3264,7 +3332,10 @@ function objectRejectsValue(
     return true
   }
   if (additionalProperties === false) {
-    return Object.keys(value).some((key) => !Object.hasOwn(properties, key))
+    return Object.keys(value).some(
+      (key) =>
+        !Object.hasOwn(properties, key) && !declaredByAllOf(key, value, context)
+    )
   }
   if (isJsonObject(additionalProperties)) {
     return Object.entries(value).some(
