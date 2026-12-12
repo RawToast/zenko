@@ -128,12 +128,14 @@ describe("normalizeResponseSchema", () => {
     const schemas = {
       A: { $ref: "#/components/schemas/B" },
       B: { $ref: "#/components/schemas/A" },
+      Wrapped: { allOf: [{ $ref: "#/components/schemas/Wrapped" }] },
       Count: { type: "integer" },
     }
     for (const $ref of [
       "#/components/schemas/Missing",
       "other.yaml#/components/schemas/Count",
       "#/components/schemas/A",
+      "#/components/schemas/Wrapped",
     ]) {
       const schema = { $ref }
       expect(

@@ -108,21 +108,22 @@ function needsTextConversion(schema: Record<string, unknown>): boolean {
   )
 }
 
+function hasEnumOrConst(schema: Record<string, unknown>) {
+  return Array.isArray(schema.enum) || schema.const !== undefined
+}
+
 function textReference(schema: Record<string, unknown>) {
   if (schema.$ref) return { schema, nullable: false }
-  // A Swagger 2 x-nullable reference becomes a nullable allOf, either
-  // on the response itself or in a referenced definition.
+  // Single-reference allOf aliases include Swagger 2 x-nullable wrappers.
   if (
-    schema.nullable === true &&
-    schema.enum === undefined &&
-    schema.const === undefined &&
+    !hasEnumOrConst(schema) &&
     Array.isArray(schema.allOf) &&
     schema.allOf.length === 1 &&
     schema.allOf[0]?.$ref
   ) {
     return {
       schema: schema.allOf[0] as Record<string, unknown>,
-      nullable: true,
+      nullable: schema.nullable === true,
     }
   }
   return undefined
@@ -146,7 +147,8 @@ export function normalizeResponseSchema(
   const schemas = spec?.components?.schemas
   if (!schemas) return schema
   const seen = new Set<string>()
-  const constraints: ReturnType<typeof textSchema>[] = []
+  const siblings: Record<string, unknown>[] = []
+  const isOas31 = spec?.openapi?.startsWith("3.1")
   let nullable = false
   let name: string
   do {
@@ -162,24 +164,35 @@ export function normalizeResponseSchema(
     seen.add($ref)
     name = $ref.slice(SCHEMAS_REF_PREFIX.length)
     if (!Object.hasOwn(schemas, name)) return schema
-    if (
-      spec?.openapi?.startsWith("3.1") &&
-      (Array.isArray(reference.schema.enum) ||
-        reference.schema.const !== undefined)
-    ) {
-      constraints.push(textSchema(reference.schema))
+    if (hasRefSiblings(reference.schema, isOas31)) {
+      const { $ref: _, ...constraints } = reference.schema
+      siblings.push(constraints)
     }
     const component = schemas[name]
     if (!component || typeof component !== "object") return schema
     target = component as Record<string, unknown>
     reference = textReference(target)
   } while (reference)
-  if (!needsTextConversion(target)) return schema
+
+  const literals = siblings.filter(hasEnumOrConst)
+  if (!needsTextConversion(target)) {
+    if (!literals.some(needsTextConversion)) return schema
+    // Check converted siblings on the wire input before the original string
+    // validator runs, retaining its restrictions and open-enum transforms.
+    const restricted = {
+      $ref: SCHEMAS_REF_PREFIX + name,
+      allOf: siblings.map((part) =>
+        hasEnumOrConst(part) ? { ...part, ...textSchema(part) } : part
+      ),
+    }
+    return nullable ? { allOf: [restricted], nullable: true } : restricted
+  }
 
   const text = {
     ...textSchema(target),
     ...(Array.isArray(target.enum) && { [textEnumSource]: name }),
   }
+  const constraints = literals.map(textSchema)
   const result = constraints.length ? { allOf: [text, ...constraints] } : text
   return nullable ? { ...result, nullable: true } : result
 }

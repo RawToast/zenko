@@ -212,6 +212,70 @@ test("text responses validate wire strings without changing JSON components", as
   expect(filtered.getJson).toBeUndefined()
 })
 
+test("text responses follow single-reference allOf aliases without adding null", async () => {
+  const spec = specFor("getCode", {
+    Code: { type: "integer", enum: [1, 2] },
+    Alias: { allOf: [ref("Code")] },
+  })
+  spec.paths["/things"] = {
+    get: {
+      operationId: "getCode",
+      responses: {
+        "200": {
+          description: "OK",
+          content: { "text/plain": { schema: ref("Alias") } },
+        },
+      },
+    },
+  }
+  const mod = await generateAndLoad("text-allof-alias", spec, {
+    operationIds: ["getCode"],
+  })
+  const { response } = mod.getCode
+  expect(response.parse("1")).toBe("1")
+  for (const invalid of [1, "3", null]) {
+    expect(response.safeParse(invalid).success).toBe(false)
+  }
+  expect(mod.Alias.parse(1)).toBe(1)
+  expect(mod.Alias.safeParse("1").success).toBe(false)
+})
+
+test("text references convert numeric siblings and keep string constraints", async () => {
+  const spec = specFor("getLabel", {
+    Label: { type: "string", pattern: "^1" },
+    Alias: { ...ref("Label"), const: 12 },
+    OpenCode: { type: "string", enum: ["1"] },
+  })
+  const text = (schema: unknown) => ({
+    description: "Label",
+    content: { "text/plain": { schema } },
+  })
+  spec.paths["/things"] = {
+    get: {
+      operationId: "getLabel",
+      responses: {
+        "200": text({ ...ref("Label"), enum: [1, 2] }),
+        "201": text({ ...ref("OpenCode"), enum: [1, 2] }),
+        "400": text(ref("Alias")),
+      },
+    },
+  }
+  const mod = await generateAndLoad("text-string-siblings", spec, {
+    strictNumeric: true,
+    operationIds: ["getLabel"],
+    openEnums: ["OpenCode"],
+  })
+  const { response, errors } = mod.getLabel
+  expect(response.parse("1")).toBe("1")
+  for (const invalid of [1, "2", "12"]) {
+    expect(response.safeParse(invalid).success).toBe(false)
+  }
+  expect(mod.GetLabelResponse201.parse("2")).toBe("Unknown:2")
+  expect(mod.GetLabelResponse201.safeParse("3").success).toBe(false)
+  expect(errors.badRequest.parse("12")).toBe("12")
+  expect(errors.badRequest.safeParse("1").success).toBe(false)
+})
+
 test("text enum references apply sibling restrictions only in OpenAPI 3.1", async () => {
   const spec = specFor("getCode", { Code: { enum: [1, 2] } })
   spec.paths["/things"] = {
