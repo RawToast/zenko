@@ -131,7 +131,7 @@ export function collectInlineResponseTypes(
         const content = (response as any).content
         const contentType = findContentType(content)
         const rawSchema = content[contentType]?.schema
-        const schema = normalizeResponseSchema(contentType, rawSchema)
+        const schema = normalizeResponseSchema(contentType, rawSchema, spec)
         if (!schema) continue
 
         // Generate if it's not a simple $ref (those are already handled)

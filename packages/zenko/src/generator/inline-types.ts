@@ -3,7 +3,8 @@ import {
   collectInlineRequestTypes,
   collectInlineResponseTypes,
 } from "../utils/collect-inline-types"
-import { generateZodSchema } from "../core/schema-generator"
+import { textEnumSource } from "../utils/schema-utils"
+import { generateZodSchema, isOpenEnum } from "../core/schema-generator"
 import type { SchemaOptions } from "../core/schema-generator"
 import type { Operation } from "../types/operation"
 import type { OpenAPISpec } from "../zenko"
@@ -62,11 +63,14 @@ export function generateResponseTypes(
     output.push("")
 
     for (const [typeName, schema] of responseTypesToGenerate) {
+      const source = nameMap.get(schema[textEnumSource])
+      const open =
+        source !== undefined && isOpenEnum(source, schemaOptions.openEnums)
       const generatedSchema = generateZodSchema(
         typeName,
         schema,
         new Set(),
-        schemaOptions,
+        open ? { ...schemaOptions, openEnums: true } : schemaOptions,
         nameMap,
         spec.components?.schemas
       )

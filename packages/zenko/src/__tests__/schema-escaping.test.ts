@@ -1119,6 +1119,10 @@ describe("inline specs", () => {
                 description: "ok",
                 schema: { $ref: "#/definitions/Code", "x-nullable": true },
               },
+              "400": {
+                description: "bad code",
+                schema: { $ref: "#/definitions/MaybeError" },
+              },
             },
           },
         },
@@ -1126,6 +1130,8 @@ describe("inline specs", () => {
       definitions: {
         Owner: { type: "object", properties: { id: { type: "integer" } } },
         Code: { type: "string", enum: ["a", "b"] },
+        MaybeError: { $ref: "#/definitions/ErrorCode", "x-nullable": true },
+        ErrorCode: { type: "integer", enum: [1, 2] },
         Literal: { enum: [{ "x-nullable": true }] },
         Pet: {
           type: "object",
@@ -1153,11 +1159,14 @@ describe("inline specs", () => {
     expectTypecheck(file)
     const { Pet, Literal } = await load(file)
     const { getCode } = (await import(file)) as {
-      getCode: { response: Parser }
+      getCode: { response: Parser; errors: { badRequest: Parser } }
     }
-    // A text body keeps the reference, so x-nullable does not apply there.
+    expect(parses(getCode.response, null)).toBe(true)
     expect(parses(getCode.response, "a")).toBe(true)
     expect(parses(getCode.response, "c")).toBe(false)
+    expect(parses(getCode.errors.badRequest, "1")).toBe(true)
+    expect(parses(getCode.errors.badRequest, null)).toBe(true)
+    expect(parses(getCode.errors.badRequest, "3")).toBe(false)
     expect(parses(Literal, { "x-nullable": true })).toBe(true)
     expect(parses(Literal, { nullable: true })).toBe(false)
     expect(

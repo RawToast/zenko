@@ -9,6 +9,7 @@ type OpenAPIOperation = {
 
 export type OperationLookupSpec = {
   openapi?: string
+  components?: OpenAPISpec["components"]
   paths?: OpenAPISpec["paths"]
   webhooks?: OpenAPISpec["webhooks"]
 }

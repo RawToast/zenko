@@ -135,6 +135,110 @@ test("keeps each inline success response and selects the 200 validator", async (
   })
 })
 
+test("text responses validate wire strings without changing JSON components", async () => {
+  const text = (name: string) => ({
+    description: name,
+    content: { "text/plain": { schema: ref(name) } },
+  })
+  const spec: OpenAPISpec = {
+    openapi: "3.0.3",
+    info: { title: "Text responses", version: "1" },
+    paths: {
+      "/count": {
+        get: {
+          operationId: "getCount",
+          responses: {
+            "200": text("Count"),
+            "201": text("Label"),
+            "400": { $ref: "#/components/responses/BadColumns" },
+          },
+        },
+      },
+      "/json": {
+        get: {
+          operationId: "getJson",
+          responses: {
+            "200": { description: "OK", content: content(ref("Count")) },
+          },
+        },
+      },
+    },
+    components: {
+      responses: { BadColumns: text("Alias") },
+      schemas: {
+        Count: { type: "integer", enum: [1, 2], nullable: true },
+        Label: { type: "string", minLength: 2 },
+        Alias: ref("Columns"),
+        Columns: {
+          type: "array",
+          items: { type: "string" },
+          enum: [["a", "b"]],
+        },
+      },
+    },
+  }
+  const mod = await generateAndLoad("text-refs", spec, {
+    operationIds: ["getCount", "getJson"],
+    strictNumeric: true,
+  })
+  const { response, errors } = mod.getCount
+  expect(response.parse("1")).toBe("1")
+  expect(response.parse(null)).toBeNull()
+  expect(response.safeParse("3").success).toBe(false)
+  expect(response.safeParse(1).success).toBe(false)
+  expect(errors.badRequest.parse("a,b")).toBe("a,b")
+  expect(errors.badRequest.safeParse("a").success).toBe(false)
+  expect(errors.badRequest.safeParse(["a", "b"]).success).toBe(false)
+  expect(mod.operationMetadata.getCount.successResponses).toEqual({
+    "200": "GetCountResponse200",
+    "201": "Label",
+  })
+  expect(mod.Label.safeParse("x").success).toBe(false)
+  expect(mod.operationMetadata.getCount.errorResponses).toEqual({
+    "400": "GetCountBadRequest",
+  })
+  expect(mod.getJson.response).toBe(mod.Count)
+  expect(mod.getJson.response.parse(1)).toBe(1)
+  expect(mod.getJson.response.safeParse("1").success).toBe(false)
+  expect(mod.Columns.parse(["a", "b"])).toEqual(["a", "b"])
+
+  const filtered = await generateAndLoad("text-refs-open", spec, {
+    operationIds: ["getCount"],
+    openEnums: ["Columns"],
+  })
+  expect(filtered.getCount.errors.badRequest.parse("a,b")).toBe("a,b")
+  expect(filtered.getCount.errors.badRequest.parse("c")).toBe("Unknown:c")
+  expect(filtered.getCount.response.safeParse("3").success).toBe(false)
+  expect(filtered.getJson).toBeUndefined()
+})
+
+test("text enum references apply sibling restrictions only in OpenAPI 3.1", async () => {
+  const spec = specFor("getCode", { Code: { enum: [1, 2] } })
+  spec.paths["/things"] = {
+    get: {
+      operationId: "getCode",
+      responses: {
+        "200": {
+          description: "OK",
+          content: {
+            "text/plain": { schema: { ...ref("Code"), enum: [2, 3] } },
+          },
+        },
+      },
+    },
+  }
+  const current = await generateAndLoad("text-siblings", spec)
+  expect(current.getCode.response.parse("2")).toBe("2")
+  expect(current.getCode.response.safeParse("1").success).toBe(false)
+  expect(current.getCode.response.safeParse("3").success).toBe(false)
+  const legacy = await generateAndLoad("text-no-siblings", {
+    ...spec,
+    openapi: "3.0.3",
+  })
+  expect(legacy.getCode.response.parse("1")).toBe("1")
+  expect(legacy.getCode.response.safeParse("3").success).toBe(false)
+})
+
 test("uses complete named validators for arrays of referenced items", async () => {
   const spec = specFor("createThing", { Item: { type: "string" } })
   const array = { type: "array", items: ref("Item") }

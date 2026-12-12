@@ -57,6 +57,8 @@ export function collectReferencedSchemas(
 
       const contentType = findContentType(content)
       const rawSchema = content[contentType]?.schema
+      // Retain named components in filtered clients even when a text body
+      // gets a separate string validator. Inline text schemas need no refs.
       const responseSchema = normalizeResponseSchema(contentType, rawSchema)
       for (const dep of getDependencies(responseSchema)) referenced.add(dep)
     }

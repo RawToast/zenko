@@ -124,7 +124,46 @@ describe("normalizeResponseSchema", () => {
     })
   })
 
-  test("should keep $ref schemas for text responses", () => {
+  test("keeps unresolved, external and cyclic text references intact", () => {
+    const schemas = {
+      A: { $ref: "#/components/schemas/B" },
+      B: { $ref: "#/components/schemas/A" },
+      Count: { type: "integer" },
+    }
+    for (const $ref of [
+      "#/components/schemas/Missing",
+      "other.yaml#/components/schemas/Count",
+      "#/components/schemas/A",
+    ]) {
+      const schema = { $ref }
+      expect(
+        normalizeResponseSchema("text/plain", schema, {
+          components: { schemas },
+        })
+      ).toBe(schema)
+    }
+  })
+
+  test("normalizes a non-enum text reference only for text media types", () => {
+    const schema = { $ref: "#/components/schemas/Count" }
+    const spec = {
+      components: { schemas: { Count: { type: ["integer", "null"] } } },
+    }
+    expect(
+      normalizeResponseSchema("Text/Plain; charset=utf-8", schema, spec)
+    ).toEqual({
+      type: "string",
+      nullable: true,
+    })
+    expect(normalizeResponseSchema("application/json", schema, spec)).toBe(
+      schema
+    )
+    expect(normalizeResponseSchema("application/pdf", schema, spec)).toBe(
+      schema
+    )
+  })
+
+  test("keeps references when no registry is available", () => {
     const refSchema = { $ref: "#/components/schemas/errorMessage" }
     expect(normalizeResponseSchema("text/html", refSchema)).toEqual(refSchema)
   })
