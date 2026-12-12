@@ -1,0 +1,93 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "openai issue 123 extract",
+    "version": "2.3.0"
+  },
+  "paths": {},
+  "components": {
+    "schemas": {
+      "RealtimeResponseInputMessageFields": {
+        "title": "Realtime response input message fields",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": ["string", "null"],
+            "minLength": 1,
+            "maxLength": 32,
+            "pattern": "^[a-zA-Z0-9_-]+$",
+            "description": "An optional client ID. The value `root` is reserved."
+          },
+          "type": {
+            "type": "string",
+            "enum": ["message"]
+          },
+          "status": {
+            "type": ["string", "null"],
+            "default": "completed",
+            "enum": ["completed", "incomplete", null],
+            "description": "Optional input status. Omission or null defaults to completed."
+          },
+          "role": {
+            "type": "string"
+          },
+          "content": {
+            "type": "array",
+            "minItems": 1
+          }
+        },
+        "required": ["type", "role", "content"],
+        "additionalProperties": false,
+        "not": {
+          "required": ["id"],
+          "properties": {
+            "id": {
+              "enum": ["root"]
+            }
+          }
+        }
+      },
+      "RealtimeResponseInputMessageSystem": {
+        "title": "Realtime response input system message",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RealtimeResponseInputMessageFields"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "role": {
+                "type": "string",
+                "enum": ["system"]
+              },
+              "content": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 1,
+                "items": {
+                  "$ref": "#/components/schemas/RealtimeResponseInputText"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "RealtimeResponseInputText": {
+        "title": "Realtime response input text",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["input_text"]
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 256000
+          }
+        },
+        "required": ["type", "text"],
+        "additionalProperties": false
+      }
+    }
+  }
+}

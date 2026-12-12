@@ -2014,6 +2014,187 @@ describe("allOf with a part that forbids additional properties", () => {
     properties: { [name]: { type: "number" } },
   })
 
+  test("intersections reject undeclared keys before they are stripped", async () => {
+    const choice = { oneOf: [object("b"), { type: "string" }] }
+    const refined = { ...object("b"), not: { required: ["z"] } }
+    const file = generateInline("closed-intersections", {
+      Strict: { ...object("a"), additionalProperties: false },
+      First: { allOf: [ref("Strict"), choice] },
+      Last: { allOf: [choice, ref("Strict")] },
+      Required: { allOf: [ref("Strict"), { required: ["a"] }, choice] },
+      Refined: { allOf: [ref("Strict"), refined] },
+      Nested: { allOf: [ref("Refined"), object("c")] },
+      Passthrough: {
+        allOf: [ref("Strict"), { ...refined, additionalProperties: true }],
+      },
+      Holder: { type: "object", properties: { value: ref("First") } },
+      Nullable: {
+        allOf: [
+          { ...refined, nullable: true },
+          { ...object("a"), additionalProperties: false, nullable: true },
+        ],
+      },
+      Open: { allOf: [object("a"), refined] },
+    })
+    const generated = await load(file)
+    for (const name of [
+      "First",
+      "Last",
+      "Required",
+      "Refined",
+      "Nested",
+      "Passthrough",
+    ]) {
+      const parser = generated[name]
+      expect(parser?.safeParse({ a: 1 }), name).toEqual({
+        success: true,
+        data: { a: 1 },
+      })
+      expect(parses(parser, { a: 1, extra: 2 }), name).toBe(false)
+      expect(parses(parser, { a: "bad" }), name).toBe(false)
+    }
+    expect(parses(generated.Refined, { a: 1, b: 2 })).toBe(true)
+    expect(parses(generated.First, { a: 1, b: 2 })).toBe(true)
+    expect(parses(generated.Last, { a: 1, b: 2 })).toBe(true)
+    expect(parses(generated.Required, {})).toBe(false)
+    expect(parses(generated.Nested, { a: 1, b: 2, c: 3 })).toBe(true)
+    expect(parses(generated.Nullable, null)).toBe(true)
+    expect(parses(generated.Nullable, { a: 1, extra: 2 })).toBe(false)
+    expect(generated.Open?.safeParse({ a: 1, extra: 2 })).toEqual({
+      success: true,
+      data: { a: 1 },
+    })
+    const nested = generated.Holder?.safeParse({ value: { a: 1, extra: 2 } })
+    expect(nested).toMatchObject({
+      success: false,
+      error: {
+        issues: [
+          { code: "unrecognized_keys", path: ["value"], keys: ["extra"] },
+        ],
+      },
+    })
+    expectTypecheck(file)
+  })
+
+  test.each(["enum", "const"])(
+    "intersections preserve exact object %s values",
+    async (keyword) => {
+      const exact =
+        keyword === "enum" ? { enum: [{ a: 1 }] } : { const: { a: 1 } }
+      const file = generateInline(
+        `exact-intersection-${keyword}`,
+        {
+          Exact: exact,
+          Alias: { allOf: [ref("Exact")] },
+          RequiredAlias: { allOf: [ref("Exact"), { required: ["a"] }] },
+          First: { allOf: [ref("Exact"), object("b")] },
+          Last: { allOf: [object("b"), ref("Exact")] },
+          Nested: { allOf: [ref("First"), object("c")] },
+          Aliased: { allOf: [ref("Alias"), object("b")] },
+          Required: { allOf: [ref("RequiredAlias"), object("b")] },
+          Union: {
+            allOf: [{ anyOf: [ref("Exact"), { type: "string" }] }, object("b")],
+          },
+        },
+        "3.1.0"
+      )
+      const generated = await load(file)
+      for (const name of [
+        "First",
+        "Last",
+        "Nested",
+        "Aliased",
+        "Required",
+        "Union",
+      ]) {
+        const parser = generated[name]
+        expect(parser?.safeParse({ a: 1 }), name).toEqual({
+          success: true,
+          data: { a: 1 },
+        })
+        for (const value of [
+          { a: 1, extra: 2 },
+          { a: 1, b: 2 },
+          { a: 1, c: 3 },
+          { a: 2 },
+          {},
+        ]) {
+          expect(parses(parser, value), name).toBe(false)
+        }
+      }
+      expectTypecheck(file)
+    }
+  )
+
+  test("nested intersections preserve transformed values and defaults", async () => {
+    const file = generateInline(
+      "closed-intersection-transforms",
+      {
+        State: { type: "string", enum: ["known"] },
+        Strict: {
+          type: "object",
+          properties: {
+            state: ref("State"),
+            count: { type: "number", default: 1 },
+          },
+          additionalProperties: false,
+        },
+        Base: {
+          allOf: [ref("Strict"), { ...object("b"), not: { required: ["z"] } }],
+        },
+        Extended: { allOf: [ref("Base"), object("c")] },
+      },
+      "3.1.0",
+      { openEnums: true }
+    )
+    const { Extended } = await load(file)
+    expect(Extended?.safeParse({ state: "new", b: 2, c: 3 })).toEqual({
+      success: true,
+      data: { state: "Unknown:new", count: 1, b: 2, c: 3 },
+    })
+    expect(parses(Extended, { state: "new", c: 3, extra: 4 })).toBe(false)
+    fs.appendFileSync(
+      file,
+      `
+export const readCount = (value: Extended): number => value.count;
+export const inputWithoutDefault: z.input<typeof Extended> = { state: "new", c: 3 };
+// @ts-expect-error The generated field must keep its numeric type.
+export const invalidInput: z.input<typeof Extended> = { c: "bad" };
+`
+    )
+    expectTypecheck(file)
+  })
+
+  test("an intersection checks the selected discriminated option, including mapping-only refs", async () => {
+    const file = generateInline("closed-discriminated-intersection", {
+      Strict: { ...object("a"), additionalProperties: false },
+      Open: object("c"),
+      Combined: {
+        allOf: [
+          {
+            oneOf: [ref("Open")],
+            discriminator: {
+              propertyName: "kind",
+              mapping: { closed: ref("Strict").$ref, open: ref("Open").$ref },
+            },
+          },
+          object("b"),
+        ],
+      },
+    })
+    const { Combined } = await load(file)
+    expect(Combined?.safeParse({ kind: "closed", a: 1, b: 2 })).toEqual({
+      success: true,
+      data: { kind: "closed", a: 1, b: 2 },
+    })
+    expect(parses(Combined, { kind: "closed", a: 1, extra: 2 })).toBe(false)
+    expect(Combined?.safeParse({ kind: "open", c: 1, extra: 2 })).toEqual({
+      success: true,
+      data: { kind: "open", c: 1 },
+    })
+    expectTypecheck(file)
+  })
+
   test("rejects keys no part declares, whatever the part order", async () => {
     const file = generateInline("closed-allof", {
       Strict: { ...object("a"), additionalProperties: false },
@@ -2078,38 +2259,85 @@ describe("allOf with a part that forbids additional properties", () => {
     expectTypecheck(file)
   })
 
-  test("an inline operation body rejects keys no part declares", async () => {
-    const schema = { allOf: [ref("Strict"), object("b")] }
-    const file = path.join(tempDir, "closed-allof-body.ts")
-    const inlineSpec = {
-      openapi: "3.0.3",
-      info: { title: "closed-allof-body", version: "1.0.0" },
-      paths: {
-        "/items": {
-          post: {
-            operationId: "createItem",
-            requestBody: { content: { "application/json": { schema } } },
-            responses: {
-              "200": {
-                description: "ok",
-                content: { "application/json": { schema } },
+  test("an inactive branch cannot contribute keys through another allOf operand", async () => {
+    const file = generateInline(
+      "repeated-union-keys",
+      {
+        Choice: {
+          oneOf: [
+            {
+              type: "object",
+              properties: { kind: { const: "left" }, a: { type: "number" } },
+              required: ["kind"],
+              additionalProperties: false,
+            },
+            {
+              type: "object",
+              properties: { kind: { const: "right" }, b: { type: "number" } },
+              required: ["kind"],
+              additionalProperties: false,
+            },
+          ],
+          discriminator: { propertyName: "kind" },
+        },
+        Combined: { allOf: [ref("Choice"), ref("Choice"), object("c")] },
+      },
+      "3.1.0"
+    )
+    const { Combined } = await load(file)
+    for (const value of [
+      { kind: "left", a: 1, c: 3 },
+      { kind: "right", b: 2, c: 3 },
+    ]) {
+      expect(Combined?.safeParse(value)).toEqual({ success: true, data: value })
+    }
+    expect(parses(Combined, { kind: "left", a: 1, b: 2, c: 3 })).toBe(false)
+    expect(parses(Combined, { kind: "right", a: 1, b: 2, c: 3 })).toBe(false)
+    expectTypecheck(file)
+  })
+
+  test.each(["merge", "intersection"])(
+    "an inline operation body rejects undeclared keys through %s",
+    async (kind) => {
+      const schema = {
+        allOf: [
+          ref("Strict"),
+          kind === "merge"
+            ? object("b")
+            : { oneOf: [object("b"), { type: "string" }] },
+        ],
+      }
+      const file = path.join(tempDir, `closed-allof-body-${kind}.ts`)
+      const inlineSpec = {
+        openapi: "3.0.3",
+        info: { title: "closed-allof-body", version: "1.0.0" },
+        paths: {
+          "/items": {
+            post: {
+              operationId: "createItem",
+              requestBody: { content: { "application/json": { schema } } },
+              responses: {
+                "200": {
+                  description: "ok",
+                  content: { "application/json": { schema } },
+                },
               },
             },
           },
         },
-      },
-      components: {
-        schemas: { Strict: { ...object("a"), additionalProperties: false } },
-      },
-    } as unknown as OpenAPISpec
-    fs.writeFileSync(file, generate(inlineSpec))
-    const { CreateItemRequest, CreateItemResponse200 } = await load(file)
-    for (const body of [CreateItemRequest, CreateItemResponse200]) {
-      expect(parses(body, { a: 1, b: 2 })).toBe(true)
-      expect(parses(body, { a: 1, extra: 2 })).toBe(false)
+        components: {
+          schemas: { Strict: { ...object("a"), additionalProperties: false } },
+        },
+      } as unknown as OpenAPISpec
+      fs.writeFileSync(file, generate(inlineSpec))
+      const { CreateItemRequest, CreateItemResponse200 } = await load(file)
+      for (const body of [CreateItemRequest, CreateItemResponse200]) {
+        expect(parses(body, { a: 1, b: 2 })).toBe(true)
+        expect(parses(body, { a: 1, extra: 2 })).toBe(false)
+      }
+      expectTypecheck(file)
     }
-    expectTypecheck(file)
-  })
+  )
 
   test("skips a default with a key no part declares", async () => {
     const file = generateInline(

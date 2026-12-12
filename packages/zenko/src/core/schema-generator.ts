@@ -388,9 +388,13 @@ function buildExactValue(value: unknown, schemaName?: string): string {
       ([key, item]) =>
         `${formatZodPropertyName(key, schemaName)}: ${buildExactValue(item, schemaName)}`
     )
-    return shape.length === 0
-      ? "z.strictObject({})"
-      : `z.strictObject({ ${shape.join(", ")} })`
+    const object =
+      shape.length === 0
+        ? "z.strictObject({})"
+        : `z.strictObject({ ${shape.join(", ")} })`
+    // Unknown keys change an exact value. Unlike ordinary strict objects,
+    // another allOf part must never be allowed to contribute extra fields.
+    return `${object}.check((ctx) => { for (const [index, issue] of ctx.issues.entries()) { if (issue.code === "unrecognized_keys" && !issue.path?.length) { ctx.issues[index] = { ...issue, code: "custom", message: "Unrecognized keys in exact object: " + issue.keys.join(", ") }; } } })`
   }
   return `z.literal(${JSON.stringify(value)})`
 }
@@ -672,7 +676,7 @@ function buildAllOf(
       intersectionAcceptsNull(expressions.map((part) => part.acceptsNull))
     )
     return wrapRequiredKeysGuard(
-      intersection,
+      guardAllOfKeys(intersection, parts, expressions, options, schemaRegistry),
       expressions.flatMap((part) => part.requiredKeysOnly ?? [])
     )
   }
@@ -695,6 +699,117 @@ function buildAllOf(
     true,
     strict
   )
+}
+
+type AllOfKeyPolicy = {
+  declared: Set<string>
+  checksKeys: boolean
+}
+
+/** Root object keys only: properties of nested values belong to their own schema. */
+function allOfKeyPolicy(
+  schema: unknown,
+  options: SchemaOptions,
+  registry?: Record<string, unknown>,
+  visited = new Set<unknown>()
+): AllOfKeyPolicy {
+  const policy: AllOfKeyPolicy = {
+    declared: new Set(),
+    checksKeys: false,
+  }
+  if (!isJsonObject(schema) || visited.has(schema)) return policy
+  const next = new Set(visited).add(schema)
+  const include = (child: AllOfKeyPolicy) => {
+    for (const key of child.declared) policy.declared.add(key)
+    policy.checksKeys ||= child.checksKeys
+  }
+  if (typeof schema.$ref === "string") {
+    include(
+      allOfKeyPolicy(
+        registry?.[extractRefName(schema.$ref)],
+        options,
+        registry,
+        next
+      )
+    )
+    if (!options.isOas31) return policy
+  }
+  if (schema.const !== undefined || Array.isArray(schema.enum)) {
+    // Exact objects already report non-discardable errors in buildExactValue.
+    return policy
+  }
+  policy.checksKeys ||= schema.additionalProperties === false
+  for (const key of Object.keys(schema.properties ?? {}))
+    policy.declared.add(key)
+  if (Array.isArray(schema.allOf)) {
+    for (const part of buildAllOfSchemas(schema)) {
+      include(allOfKeyPolicy(part, options, registry, next))
+    }
+  }
+  for (const keyword of ["oneOf", "anyOf"]) {
+    let branches = schema[keyword]
+    if (!Array.isArray(branches)) continue
+    if (keyword === "oneOf" && schema.discriminator?.propertyName) {
+      branches = applyDiscriminatorMapping(
+        branches,
+        schema.discriminator.propertyName,
+        buildDiscriminatorMapping(schema.discriminator),
+        registry,
+        options.isOas31
+      ).schemas
+    }
+    for (const branch of branches) {
+      include(allOfKeyPolicy(branch, options, registry, next))
+    }
+  }
+  return policy
+}
+
+/**
+ * Zod intersections discard a root unrecognized_keys issue unless both sides
+ * reject the key. Check those issues on the original input before parsing.
+ * Only another operand that declares and accepts a key can contribute it.
+ * A union must not excuse a rejection using a field from an inactive branch.
+ * Exact enum/const values already report non-discardable errors.
+ */
+function guardAllOfKeys(
+  intersection: ZodBuild,
+  parts: unknown[],
+  expressions: ZodBuild[],
+  options: SchemaOptions,
+  registry?: Record<string, unknown>
+): ZodBuild {
+  const operands = expressions.flatMap((build, index) =>
+    build.requiredKeysOnly
+      ? []
+      : [{ build, policy: allOfKeyPolicy(parts[index], options, registry) }]
+  )
+  if (operands.length < 2) return intersection
+  const policies = operands.map((operand) => operand.policy)
+  if (!policies.some((policy) => policy.checksKeys)) return intersection
+  const arguments_ = operands.map(({ build }) => build.code)
+  const parameters = operands.map((_, index) => `part${index}`)
+  const [first, ...rest] = parameters
+  const declared = policies.map((policy) => [...policy.declared])
+  const checks = [
+    `const results = [${parameters.map((part) => `${part}.safeParse(value)`).join(", ")}];`,
+    "for (const [index, result] of results.entries()) {",
+    "  if (result.success) continue;",
+    "  for (const issue of result.error.issues) {",
+    '    if (issue.code !== "unrecognized_keys" || issue.path.length > 0) continue;',
+    "    const keys = issue.keys.filter((key) => !declared.some((fields, otherIndex) => {",
+    "      if (otherIndex === index || !fields.includes(key)) return false;",
+    "      const other = results[otherIndex];",
+    '      return other && (other.success || !other.error.issues.some((issue) => issue.code === "unrecognized_keys" && issue.path.length === 0 && issue.keys.includes(key)));',
+    "    }));",
+    '    if (keys.length > 0) ctx.addIssue({ code: "unrecognized_keys", keys });',
+    "  }",
+    "}",
+  ].join(" ")
+  return {
+    ...intersection,
+    code: `((${parameters.join(", ")}) => { const schema = ${first}${rest.map((part) => `.and(${part})`).join("")}; const declared: string[][] = ${JSON.stringify(declared)}; return z.custom<z.input<typeof schema>>().superRefine((value, ctx) => { ${checks} }).pipe(schema); })(${arguments_.join(", ")})`,
+  }
 }
 
 function applyNullableExpr(

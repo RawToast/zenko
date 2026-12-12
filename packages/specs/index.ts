@@ -9,6 +9,9 @@ export const additionalPropertiesYamlPath = resourcePath(
 export const anyOfCombinationsYamlPath = resourcePath("anyof-combinations.yaml")
 export const authApiYamlPath = resourcePath("auth-api.yaml")
 export const blockscoutYamlPath = resourcePath("blockscout.yaml")
+export const cloudflareMonetizationJsonPath = resourcePath(
+  "issue-123/cloudflare-monetization.json"
+)
 export const complexCompositionYamlPath = resourcePath(
   "complex-composition.yaml"
 )
@@ -31,6 +34,9 @@ export const noResponseContentYamlPath = resourcePath(
 export const nonJsonResponsesYamlPath = resourcePath("non-json-responses.yaml")
 export const oneOfDiscriminatorYamlPath = resourcePath(
   "oneof-discriminator.yaml"
+)
+export const openaiRealtimeJsonPath = resourcePath(
+  "issue-123/openai-realtime.json"
 )
 export const optionalHeadersYamlPath = resourcePath("optional-headers.yaml")
 export const petstoreYamlPath = resourcePath("petstore.yaml")
