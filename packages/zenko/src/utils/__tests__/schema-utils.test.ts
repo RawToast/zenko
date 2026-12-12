@@ -144,6 +144,19 @@ describe("normalizeResponseSchema", () => {
     }
   })
 
+  test.each([
+    [{ const: false }, { type: "string", const: "false" }],
+    [{ properties: { id: { type: "integer" } } }, { type: "string" }],
+    [{ type: "string", format: "binary" }, { type: "string" }],
+  ])("matches the inline text representation of %j", (target, expected) => {
+    const schema = { $ref: "#/components/schemas/Value" }
+    const spec = { components: { schemas: { Value: target } } }
+    expect(normalizeResponseSchema("text/plain", schema, spec)).toEqual(
+      expected
+    )
+    expect(normalizeResponseSchema("text/plain", target)).toEqual(expected)
+  })
+
   test("normalizes a non-enum text reference only for text media types", () => {
     const schema = { $ref: "#/components/schemas/Count" }
     const spec = {
