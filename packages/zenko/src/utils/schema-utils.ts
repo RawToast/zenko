@@ -65,18 +65,136 @@ export function legacyEnumString(value: unknown): string {
   return JSON.stringify(value)
 }
 
-export function normalizeResponseSchema(contentType: string, schema?: any) {
-  if (!schema) return schema
-  if (!isTextContentType(contentType)) return schema
-  if (schema.$ref) return schema
-  const nullable = schema.nullable === true ? { nullable: true } : {}
-  if (schema.enum) {
-    // A text body is always a string, so every member matches by the
-    // string 0.2.1 produced for it.
-    const enumValues = schema.enum.map(legacyEnumString)
-    return { type: "string", enum: enumValues, ...nullable }
+const SCHEMAS_REF_PREFIX = "#/components/schemas/"
+
+// Track the source of a text enum for selective openEnums.
+export const textEnumSource = Symbol("textEnumSource")
+
+function textSchema(schema: Record<string, unknown>) {
+  const nullable =
+    schema.nullable === true ||
+    (Array.isArray(schema.type) &&
+      schema.type.includes("null") &&
+      (schema.const === undefined || schema.const === null) &&
+      (!Array.isArray(schema.enum) || schema.enum.includes(null)))
+  return {
+    type: "string",
+    ...(Array.isArray(schema.enum) && {
+      enum: schema.enum.map(legacyEnumString),
+    }),
+    ...(schema.const !== undefined && {
+      const: legacyEnumString(schema.const),
+    }),
+    ...(nullable && { nullable: true }),
   }
-  return { type: "string", ...nullable }
+}
+
+/**
+ * Only replace references known to need conversion. A string component
+ * or an untyped composition may already enforce constraints on strings.
+ */
+function needsTextConversion(schema: Record<string, unknown>): boolean {
+  if (schema.format === "binary") return true
+  if (Array.isArray(schema.enum)) {
+    return schema.enum.some((value) => typeof value !== "string")
+  }
+  if (schema.const !== undefined) return typeof schema.const !== "string"
+  if (Array.isArray(schema.type)) {
+    return schema.type.some((type) => type !== "string" && type !== "null")
+  }
+  if (schema.type !== undefined) return schema.type !== "string"
+  return (
+    schema.properties !== undefined || schema.additionalProperties !== undefined
+  )
+}
+
+function hasEnumOrConst(schema: Record<string, unknown>) {
+  return Array.isArray(schema.enum) || schema.const !== undefined
+}
+
+function textReference(schema: Record<string, unknown>) {
+  if (schema.$ref) return { schema, nullable: false }
+  // Single-reference allOf aliases include Swagger 2 x-nullable wrappers.
+  if (
+    !hasEnumOrConst(schema) &&
+    Array.isArray(schema.allOf) &&
+    schema.allOf.length === 1 &&
+    schema.allOf[0]?.$ref
+  ) {
+    return {
+      schema: schema.allOf[0] as Record<string, unknown>,
+      nullable: schema.nullable === true,
+    }
+  }
+  return undefined
+}
+
+/**
+ * Text bodies use the wire strings of enum members. Resolve local aliases
+ * without changing the component used by other media types. Without a
+ * registry, keep the references for component selection.
+ */
+export function normalizeResponseSchema(
+  contentType: string,
+  schema?: any,
+  spec?: Pick<OpenAPISpec, "components" | "openapi">
+) {
+  if (!schema || !isTextContentType(contentType)) return schema
+  let target: Record<string, unknown> = schema
+  let reference = textReference(target)
+  if (!reference) return textSchema(target)
+
+  const schemas = spec?.components?.schemas
+  if (!schemas) return schema
+  const seen = new Set<string>()
+  const siblings: Record<string, unknown>[] = []
+  const isOas31 = spec?.openapi?.startsWith("3.1")
+  let nullable = false
+  let name: string
+  do {
+    nullable ||= reference.nullable
+    const { $ref } = reference.schema
+    if (
+      typeof $ref !== "string" ||
+      !$ref.startsWith(SCHEMAS_REF_PREFIX) ||
+      seen.has($ref)
+    ) {
+      return schema
+    }
+    seen.add($ref)
+    name = $ref.slice(SCHEMAS_REF_PREFIX.length)
+    if (!Object.hasOwn(schemas, name)) return schema
+    if (hasRefSiblings(reference.schema, isOas31)) {
+      const { $ref: _, ...constraints } = reference.schema
+      siblings.push(constraints)
+    }
+    const component = schemas[name]
+    if (!component || typeof component !== "object") return schema
+    target = component as Record<string, unknown>
+    reference = textReference(target)
+  } while (reference)
+
+  const literals = siblings.filter(hasEnumOrConst)
+  if (!needsTextConversion(target)) {
+    if (!literals.some(needsTextConversion)) return schema
+    // Check converted siblings on the wire input before the original string
+    // validator runs, retaining its restrictions and open-enum transforms.
+    const restricted = {
+      $ref: SCHEMAS_REF_PREFIX + name,
+      allOf: siblings.map((part) =>
+        hasEnumOrConst(part) ? { ...part, ...textSchema(part) } : part
+      ),
+    }
+    return nullable ? { allOf: [restricted], nullable: true } : restricted
+  }
+
+  const text = {
+    ...textSchema(target),
+    ...(Array.isArray(target.enum) && { [textEnumSource]: name }),
+  }
+  const constraints = literals.map(textSchema)
+  const result = constraints.length ? { allOf: [text, ...constraints] } : text
+  return nullable ? { ...result, nullable: true } : result
 }
 
 /**

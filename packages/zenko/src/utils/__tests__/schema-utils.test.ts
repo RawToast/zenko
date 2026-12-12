@@ -124,7 +124,61 @@ describe("normalizeResponseSchema", () => {
     })
   })
 
-  test("should keep $ref schemas for text responses", () => {
+  test("keeps unresolved, external and cyclic text references intact", () => {
+    const schemas = {
+      A: { $ref: "#/components/schemas/B" },
+      B: { $ref: "#/components/schemas/A" },
+      Wrapped: { allOf: [{ $ref: "#/components/schemas/Wrapped" }] },
+      Count: { type: "integer" },
+    }
+    for (const $ref of [
+      "#/components/schemas/Missing",
+      "other.yaml#/components/schemas/Count",
+      "#/components/schemas/A",
+      "#/components/schemas/Wrapped",
+    ]) {
+      const schema = { $ref }
+      expect(
+        normalizeResponseSchema("text/plain", schema, {
+          components: { schemas },
+        })
+      ).toBe(schema)
+    }
+  })
+
+  test.each([
+    [{ const: false }, { type: "string", const: "false" }],
+    [{ properties: { id: { type: "integer" } } }, { type: "string" }],
+    [{ type: "string", format: "binary" }, { type: "string" }],
+  ])("matches the inline text representation of %j", (target, expected) => {
+    const schema = { $ref: "#/components/schemas/Value" }
+    const spec = { components: { schemas: { Value: target } } }
+    expect(normalizeResponseSchema("text/plain", schema, spec)).toEqual(
+      expected
+    )
+    expect(normalizeResponseSchema("text/plain", target)).toEqual(expected)
+  })
+
+  test("normalizes a non-enum text reference only for text media types", () => {
+    const schema = { $ref: "#/components/schemas/Count" }
+    const spec = {
+      components: { schemas: { Count: { type: ["integer", "null"] } } },
+    }
+    expect(
+      normalizeResponseSchema("Text/Plain; charset=utf-8", schema, spec)
+    ).toEqual({
+      type: "string",
+      nullable: true,
+    })
+    expect(normalizeResponseSchema("application/json", schema, spec)).toBe(
+      schema
+    )
+    expect(normalizeResponseSchema("application/pdf", schema, spec)).toBe(
+      schema
+    )
+  })
+
+  test("keeps references when no registry is available", () => {
     const refSchema = { $ref: "#/components/schemas/errorMessage" }
     expect(normalizeResponseSchema("text/html", refSchema)).toEqual(refSchema)
   })

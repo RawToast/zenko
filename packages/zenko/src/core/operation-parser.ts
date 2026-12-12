@@ -69,7 +69,7 @@ export function parseOperations(
           (operation as { operationId: string }).operationId,
           nameMap,
           names,
-          isOas31
+          spec
         )
         const resolvedParameters = collectParameters(pathItem, operation, spec)
         const requestHeaders = getRequestHeaders(resolvedParameters)
@@ -128,7 +128,7 @@ export function parseOperations(
           (operation as { operationId: string }).operationId,
           nameMap,
           names,
-          isOas31
+          spec
         )
         const resolvedParameters = collectParameters(
           webhookItem,
@@ -275,7 +275,7 @@ function getResponseTypes(
   operationId: string,
   nameMap: Map<string, string> | undefined,
   names: GeneratedNames,
-  isOas31: boolean
+  spec: OpenAPISpec
 ): {
   successResponse?: string
   errors?: OperationErrorGroup
@@ -284,6 +284,7 @@ function getResponseTypes(
   errorStatusKeys?: Record<string, string>
   inlineErrorTypes: Record<string, unknown>
 } {
+  const isOas31 = spec.openapi?.startsWith("3.1") === true
   const responses = operation.responses ?? {}
   const successCodes = new Map<string, string>()
   const errorEntries: Array<{ code: string; schema: any }> = []
@@ -304,7 +305,7 @@ function getResponseTypes(
 
     const contentType = findContentType(content)
     const rawSchema = content[contentType]?.schema
-    const resolvedSchema = normalizeResponseSchema(contentType, rawSchema)
+    const resolvedSchema = normalizeResponseSchema(contentType, rawSchema, spec)
 
     if (!resolvedSchema) {
       const inferredType = inferResponseType(contentType, statusCode)
