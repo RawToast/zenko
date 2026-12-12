@@ -96,6 +96,11 @@
             }
           }
         },
+        "compileSchemas": {
+          "type": "boolean",
+          "default": false,
+          "description": "Wrap generated validators in z.compile() when the module loads. Overrides --compile-schemas."
+        },
         "strictDates": {
           "type": "boolean",
           "description": "Enable strict ISO 8601 date/time format validation in Zod schemas. Overrides global setting."

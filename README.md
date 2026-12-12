@@ -69,6 +69,9 @@ zenko --config zenko.config.json
 }
 ```
 
+Set `"compileSchemas": true` on a `schemas` entry or pass `--compile-schemas` to
+opt into [Zod compilation](https://zod.dev/compile) when the generated module loads.
+
 ### Using Generated Code
 
 ```typescript

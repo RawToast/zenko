@@ -82,6 +82,7 @@ The config file controls generation for multiple specs and can also configure ty
     {
       "input": "my-strict-api.yaml",
       "output": "my-strict-api.gen.ts",
+      "compileSchemas": true,
       "strictDates": true,
       "strictNumeric": true,
       "types": {
@@ -101,6 +102,19 @@ The config file controls generation for multiple specs and can also configure ty
   ]
 }
 ```
+
+#### Compiled Schemas
+
+Set `"compileSchemas": true` on a schema entry, run
+`zenko input.yaml output.ts --compile-schemas`, or call
+`generate(spec, { compileSchemas: true })`. Compilation is off by default.
+An explicit `false` on an entry overrides the CLI flag.
+
+Zenko emits `z.compile(...)` around complete validators, including request,
+response, error, and header schemas. [Zod](https://zod.dev/compile) compiles
+them when the generated module loads. This can speed up repeated parsing at
+the cost of extra startup work and bundle size. Recursive definitions and
+schemas Zod cannot compile use the standard parser.
 
 #### Type Helper Modes
 

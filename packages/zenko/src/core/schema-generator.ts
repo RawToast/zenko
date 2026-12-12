@@ -4,10 +4,12 @@ import {
   extractRefName,
 } from "../utils/topological-sort"
 import { formatZodPropertyName } from "../utils/property-name"
+import { maybeCompileSchema } from "../utils/zod-type-refs"
 import { hasRefSiblings, legacyEnumString } from "../utils/schema-utils"
 
 export type SchemaOptions = {
   names?: GeneratedNames
+  compileSchemas?: boolean
   /** OpenAPI 3.1 schema references apply sibling validation keywords. */
   isOas31?: boolean
   strictDates: boolean
@@ -159,6 +161,19 @@ export function generateZodSchema(
   if (generatedTypes.has(name)) return ""
   generatedTypes.add(name)
 
+  // Compilation can resolve z.lazy() before a recursive binding is initialized.
+  const compile =
+    options.compileSchemas &&
+    !schemaReferencesName(
+      schema,
+      name,
+      schemaRegistry,
+      nameMap,
+      options.isOas31
+    )
+  const exportSchema = (code: string) =>
+    `export const ${name} = ${maybeCompileSchema(code, compile)};`
+
   if (opensEnum(name, schema, options)) {
     const enumValues = enumConstValues(schema)
     const knownValues = enumValues.filter((value) => value !== null)
@@ -207,7 +222,7 @@ export function generateZodSchema(
     }
     openBuild = applyNullableExpr(openBuild, schema, options)
     recordNullability(name, openBuild, options)
-    return `const ${knownName} = [${known}] as const;\nexport const ${name} = ${openBuild.code};`
+    return `const ${knownName} = [${known}] as const;\n${exportSchema(openBuild.code)}`
   }
 
   const build = applyNullableExpr(
@@ -218,7 +233,7 @@ export function generateZodSchema(
   if (build.mergeableObject) options.mergeableObjects?.add(name)
   if (build.strictObject) options.strictObjects?.add(name)
   recordNullability(name, build, options)
-  return `export const ${name} = ${build.code};`
+  return exportSchema(build.code)
 }
 
 function recordNullability(
