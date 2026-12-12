@@ -1541,6 +1541,53 @@ describe("inline specs", () => {
     })
   }
 
+  test("inline bodies check property defaults against referenced components", async () => {
+    const ref = { $ref: "#/components/schemas/S" }
+    const schema = {
+      type: "object",
+      properties: {
+        skipped: { ...ref, default: "b" },
+        kept: { ...ref, default: "a" },
+      },
+    }
+    const content = { "application/json": { schema } }
+    const spec: OpenAPISpec = {
+      openapi: "3.1.0",
+      info: { title: "Inline defaults", version: "1" },
+      components: { schemas: { S: { type: "string", enum: ["a"] } } },
+      paths: {
+        "/things": {
+          post: {
+            operationId: "createThing",
+            requestBody: { content },
+            responses: {
+              "200": { description: "OK", content },
+              "400": { description: "Bad request", content },
+            },
+          },
+        },
+      },
+    }
+    const file = path.join(tempDir, "inline-ref-defaults.ts")
+    fs.writeFileSync(file, generate(spec, { types: { helpers: "inline" } }))
+    expectTypecheck(file)
+    const { createThing } = (await import(file)) as {
+      createThing: {
+        request: Parser
+        response: Parser
+        errors: { badRequest: Parser }
+      }
+    }
+    for (const body of [
+      createThing.request,
+      createThing.response,
+      createThing.errors.badRequest,
+    ]) {
+      expect(body.safeParse({})).toEqual({ success: true, data: { kept: "a" } })
+      expect(parses(body, { skipped: "b" })).toBe(false)
+    }
+  })
+
   test("inline bodies keep one nullable layer", async () => {
     const body = {
       content: {
