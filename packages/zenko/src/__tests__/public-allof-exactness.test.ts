@@ -9,18 +9,15 @@ import {
   openaiRealtimeJsonPath,
 } from "@zenko/specs"
 
-import { loadOpenAPISpec } from "../utils/yaml"
-import { generate } from "../zenko"
+import { generate, type OpenAPISpec } from "../zenko"
 
 const tempDir = fs.mkdtempSync(path.join(import.meta.dir, ".public-allof-"))
 afterAll(() => fs.rmSync(tempDir, { recursive: true, force: true }))
 
 async function compile(fixture: string, schemaName: string) {
   const file = path.join(tempDir, path.basename(fixture, ".json") + ".ts")
-  fs.writeFileSync(
-    file,
-    generate(loadOpenAPISpec(fixture), { strictNumeric: true })
-  )
+  const spec: OpenAPISpec = JSON.parse(fs.readFileSync(fixture, "utf8"))
+  fs.writeFileSync(file, generate(spec, { strictNumeric: true }))
   const result = Bun.spawnSync([
     process.execPath,
     "run",
@@ -69,17 +66,21 @@ test("OpenAI Realtime allOf rejects extra keys and preserves its refinement and 
       issues: [{ code: "unrecognized_keys", keys: ["extra"], path: [] }],
     },
   })
-  for (const invalid of [
-    { ...message, id: "root" },
-    { ...message, role: "user" },
-    { ...message, content: [] },
-    { ...message, content: [...message.content, ...message.content] },
-    {
+  const invalidInputs = {
+    reservedId: { ...message, id: "root" },
+    wrongRole: { ...message, role: "user" },
+    emptyContent: { ...message, content: [] },
+    multipleContent: {
+      ...message,
+      content: [...message.content, ...message.content],
+    },
+    extraContentKey: {
       ...message,
       content: [{ type: "input_text", text: "Hello", extra: true }],
     },
-  ]) {
-    expect(schema.safeParse(invalid).success).toBe(false)
+  }
+  for (const [name, invalid] of Object.entries(invalidInputs)) {
+    expect(schema.safeParse(invalid).success, name).toBe(false)
   }
 })
 
