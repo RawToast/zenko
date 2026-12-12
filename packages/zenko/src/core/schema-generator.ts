@@ -704,6 +704,7 @@ function buildAllOf(
 type AllOfKeyPolicy = {
   declared: Set<string>
   checksKeys: boolean
+  hasUnion: boolean
 }
 
 /** Root object keys only: properties of nested values belong to their own schema. */
@@ -716,12 +717,14 @@ function allOfKeyPolicy(
   const policy: AllOfKeyPolicy = {
     declared: new Set(),
     checksKeys: false,
+    hasUnion: false,
   }
   if (!isJsonObject(schema) || visited.has(schema)) return policy
   const next = new Set(visited).add(schema)
   const include = (child: AllOfKeyPolicy) => {
     for (const key of child.declared) policy.declared.add(key)
     policy.checksKeys ||= child.checksKeys
+    policy.hasUnion ||= child.hasUnion
   }
   if (typeof schema.$ref === "string") {
     include(
@@ -749,6 +752,7 @@ function allOfKeyPolicy(
   for (const keyword of ["oneOf", "anyOf"]) {
     let branches = schema[keyword]
     if (!Array.isArray(branches)) continue
+    policy.hasUnion = true
     if (keyword === "oneOf" && schema.discriminator?.propertyName) {
       branches = applyDiscriminatorMapping(
         branches,
@@ -791,8 +795,44 @@ function guardAllOfKeys(
   const parameters = operands.map((_, index) => `part${index}`)
   const [first, ...rest] = parameters
   const declared = policies.map((policy) => [...policy.declared])
+  // A successful branch may pass extra keys through, so its output alone
+  // cannot tell us which keys it declares. Follow the generated Zod wrappers
+  // and use the first successful option, just as z.union does.
+  const activeKeys = policies.some((policy) => policy.hasUnion)
+    ? [
+        "const activeKeys = (part: unknown): string[] => {",
+        "  if (part instanceof z.ZodObject) return globalThis.Object.keys(part.shape);",
+        "  if (part instanceof z.ZodUnion) {",
+        // A nested intersection may have reconciled a strict option's
+        // unknown keys. Prefer a full match over that partial match.
+        "    let strictMatch: z.ZodType | undefined;",
+        "    for (const option of part.options) {",
+        "      if (!(option instanceof z.ZodType)) continue;",
+        "      const result = option.safeParse(value);",
+        "      if (result.success) return activeKeys(option);",
+        '      if (result.error.issues.every((issue) => issue.code === "unrecognized_keys" && issue.path.length === 0)) strictMatch ??= option;',
+        "    }",
+        "    return activeKeys(strictMatch);",
+        "  }",
+        "  if (part instanceof z.ZodNullable || part instanceof z.ZodLazy) return activeKeys(part.unwrap());",
+        "  if (part instanceof z.ZodPipe) return [...activeKeys(part.in), ...activeKeys(part.out)];",
+        "  if (part instanceof z.ZodIntersection) return [...activeKeys(part.def.left), ...activeKeys(part.def.right)];",
+        "  return [];",
+        "};",
+        ...parameters.flatMap((part, index) =>
+          policies[index]?.hasUnion
+            ? [
+                `if (results[${index}]?.success) declared[${index}] = activeKeys(${part});`,
+              ]
+            : []
+        ),
+      ]
+    : []
   const checks = [
     `const results = [${parameters.map((part) => `${part}.safeParse(value)`).join(", ")}];`,
+    "if (results.every((result) => result.success)) return;",
+    `const declared: string[][] = ${JSON.stringify(declared)};`,
+    ...activeKeys,
     "for (const [index, result] of results.entries()) {",
     "  if (result.success) continue;",
     "  for (const issue of result.error.issues) {",
@@ -808,7 +848,7 @@ function guardAllOfKeys(
   ].join(" ")
   return {
     ...intersection,
-    code: `((${parameters.join(", ")}) => { const schema = ${first}${rest.map((part) => `.and(${part})`).join("")}; const declared: string[][] = ${JSON.stringify(declared)}; return z.custom<z.input<typeof schema>>().superRefine((value, ctx) => { ${checks} }).pipe(schema); })(${arguments_.join(", ")})`,
+    code: `((${parameters.join(", ")}) => { const schema = ${first}${rest.map((part) => `.and(${part})`).join("")}; return z.custom<z.input<typeof schema>>().superRefine((value, ctx) => { ${checks} }).pipe(schema); })(${arguments_.join(", ")})`,
   }
 }
 

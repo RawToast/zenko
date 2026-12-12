@@ -2259,6 +2259,76 @@ export const invalidInput: z.input<typeof Extended> = { c: "bad" };
     expectTypecheck(file)
   })
 
+  test.each(["strip", "passthrough", "catchall"])(
+    "an open union branch cannot contribute an inactive key (%s)",
+    async (mode) => {
+      const branch = (kind: string, key: string) => ({
+        type: "object",
+        properties: { kind: { const: kind }, [key]: { type: "number" } },
+        required: ["kind"],
+        additionalProperties:
+          mode === "strip" ? undefined : mode === "passthrough" ? true : {},
+      })
+      const branches = [branch("left", "b"), branch("right", "a")]
+      const file = generateInline(
+        `open-union-${mode}`,
+        {
+          Strict: { ...object("id"), additionalProperties: false },
+          Choice: { oneOf: branches, discriminator: { propertyName: "kind" } },
+          Combined: { allOf: [ref("Strict"), ref("Choice")] },
+          Reversed: { allOf: [{ anyOf: branches }, ref("Strict")] },
+        },
+        "3.1.0"
+      )
+      const { Combined, Reversed } = await load(file)
+      for (const parser of [Combined, Reversed]) {
+        for (const value of [
+          { id: 1, kind: "left", b: 2 },
+          { id: 1, kind: "right", a: 2 },
+        ]) {
+          expect(parser?.safeParse(value)).toEqual({
+            success: true,
+            data: value,
+          })
+        }
+        expect(parser?.safeParse({ id: 1, kind: "right", b: 2 })).toMatchObject(
+          {
+            success: false,
+            error: {
+              issues: [{ code: "unrecognized_keys", path: [], keys: ["b"] }],
+            },
+          }
+        )
+      }
+      expectTypecheck(file)
+    }
+  )
+
+  test("a nested union keeps keys when its sibling supplies a rejected field", async () => {
+    const file = generateInline(
+      "nested-strict-choice",
+      {
+        Strict: { ...object("id"), additionalProperties: false },
+        Choice: {
+          oneOf: ["a", "b"].map((key) => ({
+            type: "object",
+            properties: { kind: { const: key }, [key]: { type: "number" } },
+            required: ["kind"],
+            additionalProperties: false,
+          })),
+          discriminator: { propertyName: "kind" },
+        },
+        Inner: { allOf: [ref("Choice"), object("id")] },
+        Combined: { allOf: [ref("Strict"), ref("Inner")] },
+      },
+      "3.1.0"
+    )
+    const { Combined } = await load(file)
+    const value = { id: 1, kind: "a", a: 2 }
+    expect(Combined?.safeParse(value)).toEqual({ success: true, data: value })
+    expect(parses(Combined, { ...value, b: 3 })).toBe(false)
+  })
+
   test("an inactive branch cannot contribute keys through another allOf operand", async () => {
     const file = generateInline(
       "repeated-union-keys",
