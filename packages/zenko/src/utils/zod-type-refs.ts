@@ -1,31 +1,37 @@
+import { isUsableSchemaName } from "./property-name"
+
+/** Compile complete validators once, preserving aliases to existing schemas. */
+export function maybeCompileSchema(
+  code: string,
+  compileSchemas = false
+): string {
+  if (!compileSchemas || isUsableSchemaName(code)) return code
+  return `z.compile(${code})`
+}
+
 /**
  * Converts a response/request type name into a Zod value expression for
  * operation object fields. TypeScript type keywords become Zod schemas
  * (e.g. "unknown" -> "z.unknown()"); named schemas pass through unchanged.
  * The "undefined" keyword is left as-is so empty error bodies stay `undefined`.
  */
-export function toZodValueReference(typeName: string): string {
+export function toZodValueReference(
+  typeName: string,
+  compileSchemas = false
+): string {
   const normalized = typeName.trim()
   if (normalized === "undefined") return "undefined"
   switch (normalized) {
     case "unknown":
-      return "z.unknown()"
     case "string":
-      return "z.string()"
     case "number":
-      return "z.number()"
     case "boolean":
-      return "z.boolean()"
     case "null":
-      return "z.null()"
     case "any":
-      return "z.any()"
     case "never":
-      return "z.never()"
     case "void":
-      return "z.void()"
     case "bigint":
-      return "z.bigint()"
+      return maybeCompileSchema(`z.${normalized}()`, compileSchemas)
     default:
       return typeName
   }

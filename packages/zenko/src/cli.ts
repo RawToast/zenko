@@ -7,7 +7,7 @@ import {
   generateWithMetadata,
   type OpenAPISpec,
   type TypesConfig,
-  type EnumConfig,
+  type GenerateOptions,
   type SchemaVersion,
 } from "./zenko.js"
 import { generateTreatyModule } from "./treaty-generator.js"
@@ -15,19 +15,12 @@ import { generateTreatyModule } from "./treaty-generator.js"
 const treatyWarning =
   "Warning: treaty generation is experimental and may change without notice."
 
-type CliConfigEntry = {
+type CliConfigEntry = GenerateOptions & {
   input: string
   output: string
   experimental?: {
     treaty?: { output: string }
   }
-  strictDates?: boolean
-  strictNumeric?: boolean
-  dateTimeOffset?: boolean | string[]
-  types?: TypesConfig
-  operationIds?: string[]
-  openEnums?: boolean | string[] | EnumConfig
-  schemaVersion?: SchemaVersion
 }
 
 type CliConfigFile = {
@@ -37,6 +30,7 @@ type CliConfigFile = {
 
 type ParsedArgs = {
   showHelp: boolean
+  compileSchemas: boolean
   strictDates: boolean
   strictNumeric: boolean
   schemaVersion?: SchemaVersion
@@ -116,6 +110,7 @@ async function main() {
       await generateSingle({
         inputFile,
         outputFile,
+        compileSchemas: parsed.compileSchemas,
         strictDates: parsed.strictDates,
         strictNumeric: parsed.strictNumeric,
         schemaVersion: parsed.schemaVersion,
@@ -130,6 +125,7 @@ async function main() {
 function parseArgs(args: string[]): ParsedArgs {
   const parsed: ParsedArgs = {
     showHelp: false,
+    compileSchemas: false,
     strictDates: false,
     strictNumeric: false,
     positional: [],
@@ -140,6 +136,11 @@ function parseArgs(args: string[]): ParsedArgs {
 
     if (arg === "-h" || arg === "--help") {
       parsed.showHelp = true
+      continue
+    }
+
+    if (arg === "--compile-schemas") {
+      parsed.compileSchemas = true
       continue
     }
 
@@ -187,6 +188,9 @@ function printHelp() {
   console.log("Options:")
   console.log("  -h, --help          Show this help message")
   console.log(
+    "  --compile-schemas   Compile generated validators with z.compile()"
+  )
+  console.log(
     "  --strict-dates      Use ISO datetime parsing (can be set per config entry)"
   )
   console.log(
@@ -201,7 +205,7 @@ function printHelp() {
   console.log("")
   console.log("Config file format:")
   console.log(
-    '  {"types"?: { emit?, helpers?, helpersOutput?, optionalType?, treeShake? }, "schemas": [{ input, output, strictDates?, strictNumeric?, dateTimeOffset?, schemaVersion?, types? }] }'
+    '  {"types"?: { emit?, helpers?, helpersOutput?, optionalType?, treeShake? }, "schemas": [{ input, output, compileSchemas?, strictDates?, strictNumeric?, dateTimeOffset?, schemaVersion?, types? }] }'
   )
 }
 
@@ -254,10 +258,11 @@ async function runFromConfig(parsed: ParsedArgs) {
     await generateSingle({
       inputFile,
       outputFile,
+      compileSchemas: entry.compileSchemas ?? parsed.compileSchemas,
       strictDates: entry.strictDates ?? parsed.strictDates,
       strictNumeric: entry.strictNumeric ?? parsed.strictNumeric,
       dateTimeOffset: entry.dateTimeOffset,
-      typesConfig,
+      types: typesConfig,
       operationIds: entry.operationIds,
       openEnums: entry.openEnums,
       schemaVersion: entry.schemaVersion,
@@ -312,6 +317,12 @@ function validateConfig(config: unknown): asserts config is CliConfigFile {
     if (typeof entry.input !== "string" || typeof entry.output !== "string") {
       throw new Error("Each schema entry requires 'input' and 'output' paths")
     }
+    if (
+      entry.compileSchemas !== undefined &&
+      typeof entry.compileSchemas !== "boolean"
+    ) {
+      throw new Error("'compileSchemas' must be a boolean")
+    }
     if ("experimental" in entry && !isValidExperimental(entry.experimental)) {
       throw new Error("'experimental' must be { treaty?: { output: string } }")
     }
@@ -349,41 +360,18 @@ function resolveTypesConfig(
   }
 }
 
-async function generateSingle(options: {
-  inputFile: string
-  outputFile: string
-  strictDates: boolean
-  strictNumeric: boolean
-  dateTimeOffset?: boolean | string[]
-  typesConfig?: TypesConfig
-  operationIds?: string[]
-  openEnums?: boolean | string[] | EnumConfig
-  schemaVersion?: SchemaVersion
-}) {
-  const {
-    inputFile,
-    outputFile,
-    strictDates,
-    strictNumeric,
-    dateTimeOffset,
-    typesConfig,
-    operationIds,
-    openEnums,
-    schemaVersion,
-  } = options
+async function generateSingle(
+  options: GenerateOptions & {
+    inputFile: string
+    outputFile: string
+  }
+) {
+  const { inputFile, outputFile, ...generateOptions } = options
   const resolvedInput = path.resolve(inputFile)
   const resolvedOutput = path.resolve(outputFile)
 
   const spec = readSpec(resolvedInput)
-  const result = generateWithMetadata(spec, {
-    strictDates,
-    strictNumeric,
-    dateTimeOffset,
-    types: typesConfig,
-    operationIds,
-    openEnums,
-    schemaVersion,
-  })
+  const result = generateWithMetadata(spec, generateOptions)
 
   fs.mkdirSync(path.dirname(resolvedOutput), { recursive: true })
   fs.writeFileSync(resolvedOutput, result.output)

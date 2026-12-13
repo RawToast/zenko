@@ -67,6 +67,7 @@ describe("CLI", () => {
     expect(output).toContain("Options:")
     expect(output).toContain("--strict-dates")
     expect(output).toContain("--strict-numeric")
+    expect(output).toContain("--compile-schemas")
   })
 
   test("shows help with -h flag", () => {
@@ -185,6 +186,54 @@ describe("CLI", () => {
     const output = fs.readFileSync(configOutput, "utf8")
     expect(output).toContain('import { z } from "zod"')
     expect(output).toContain("export const paths =")
+  })
+
+  test("compileSchemas overrides the CLI default per entry", () => {
+    const configPath = path.join(tempDir, "compile.json")
+    const compiled = path.join(tempDir, "compiled.ts")
+    const inherited = path.join(tempDir, "inherited.ts")
+    const plain = path.join(tempDir, "plain.ts")
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        schemas: [
+          { input: petstoreYamlPath, output: compiled, compileSchemas: true },
+          { input: petstoreYamlPath, output: inherited },
+          { input: petstoreYamlPath, output: plain, compileSchemas: false },
+        ],
+      })
+    )
+    const args = ["run", "src/cli.ts", "--config", configPath]
+    expect(spawnSync("bun", args).status).toBe(0)
+    expect(fs.readFileSync(compiled, "utf8")).toContain("Pet = z.compile(")
+    expect(fs.readFileSync(inherited, "utf8")).not.toContain("z.compile(")
+
+    expect(spawnSync("bun", [...args, "--compile-schemas"]).status).toBe(0)
+    expect(fs.readFileSync(inherited, "utf8")).toContain("Pet = z.compile(")
+    expect(fs.readFileSync(plain, "utf8")).not.toContain("z.compile(")
+  })
+
+  test("rejects a non-boolean compileSchemas setting", () => {
+    const configPath = path.join(tempDir, "invalid-compile.json")
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        schemas: [
+          {
+            input: petstoreYamlPath,
+            output: "invalid.ts",
+            compileSchemas: "false",
+          },
+        ],
+      })
+    )
+    const result = spawnSync(
+      "bun",
+      ["run", "src/cli.ts", "--config", configPath],
+      { encoding: "utf8" }
+    )
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("'compileSchemas' must be a boolean")
   })
 
   test("supports experimental.treaty.output and warns once per config run", () => {

@@ -8,6 +8,7 @@ import {
 } from "./utils/property-name"
 import { toCamelCase } from "./utils/string-utils"
 import {
+  maybeCompileSchema,
   toZodValueReference,
   typeKeywordToZodType,
 } from "./utils/zod-type-refs"
@@ -77,6 +78,8 @@ export type EnumConfig = {
 export type SchemaVersion = "oas3" | "oas2" | "auto"
 
 export type GenerateOptions = {
+  /** Emit z.compile() for generated validators. Defaults to false. */
+  compileSchemas?: boolean
   strictDates?: boolean
   strictNumeric?: boolean
   dateTimeOffset?: boolean | string[]
@@ -179,6 +182,7 @@ export function generateWithMetadata(
   const output: string[] = []
   const generatedTypes = new Set<string>()
   const {
+    compileSchemas = false,
     strictDates = false,
     strictNumeric = false,
     dateTimeOffset = true,
@@ -192,6 +196,7 @@ export function generateWithMetadata(
   })
   const enumConfig = resolveEnumConfig(openEnums)
   const schemaOptions: SchemaOptions = {
+    compileSchemas,
     strictDates,
     strictNumeric,
     dateTimeOffset,
@@ -450,14 +455,7 @@ export function generateWithMetadata(
 
   for (const op of allOperations) {
     const camelCaseOperationId = names.operation(op.operationId)
-    if (!op.requestHeaders || op.requestHeaders.length === 0) {
-      output.push(
-        `  ${formatPropertyName(camelCaseOperationId)}: z.object({}),`
-      )
-      continue
-    }
-
-    const schemaFields = op.requestHeaders
+    const schemaFields = (op.requestHeaders ?? [])
       .map((header) => {
         const { code: zodType, acceptsNull } = mapHeaderToZodType(
           header,
@@ -475,9 +473,12 @@ export function generateWithMetadata(
       })
       .join("\n")
 
-    output.push(`  ${formatPropertyName(camelCaseOperationId)}: z.object({`)
-    output.push(schemaFields)
-    output.push("  }),")
+    const headerSchema = schemaFields
+      ? `z.object({\n${schemaFields}\n  })`
+      : "z.object({})"
+    output.push(
+      `  ${formatPropertyName(camelCaseOperationId)}: ${maybeCompileSchema(headerSchema, compileSchemas)},`
+    )
   }
 
   output.push("} as const;")
@@ -592,8 +593,8 @@ export function generateWithMetadata(
     output.push(`  method: "${op.method}",`)
     output.push(`  path: paths.${camelCaseOperationId},`)
 
-    appendOperationField(output, "request", op.requestType)
-    appendOperationField(output, "response", op.responseType)
+    appendOperationField(output, "request", op.requestType, compileSchemas)
+    appendOperationField(output, "response", op.responseType, compileSchemas)
 
     if (op.requestHeaders && op.requestHeaders.length > 0) {
       output.push(`  headers: headers.${camelCaseOperationId},`)
@@ -616,7 +617,7 @@ export function generateWithMetadata(
     }
 
     if (op.errors && hasAnyErrors(op.errors)) {
-      appendErrorGroup(output, "errors", op.errors)
+      appendErrorGroup(output, "errors", op.errors, compileSchemas)
     }
 
     output.push("} as const;")
@@ -661,22 +662,24 @@ export function generate(
 function appendOperationField(
   buffer: string[],
   key: string,
-  value?: string
+  value: string | undefined,
+  compileSchemas: boolean
 ): void {
   if (!value) return
-  buffer.push(`  ${key}: ${toZodValueReference(value)},`)
+  buffer.push(`  ${key}: ${toZodValueReference(value, compileSchemas)},`)
 }
 
 function appendErrorGroup(
   buffer: string[],
   label: string,
-  errors?: OperationErrorMap
+  errors: OperationErrorMap,
+  compileSchemas: boolean
 ): void {
   if (!errors || Object.keys(errors).length === 0) return
   buffer.push(`    ${label}: {`)
   for (const [name, typeName] of Object.entries(errors)) {
     buffer.push(
-      `      ${formatPropertyName(name)}: ${toZodValueReference(typeName)},`
+      `      ${formatPropertyName(name)}: ${toZodValueReference(typeName, compileSchemas)},`
     )
   }
   buffer.push("    },")
