@@ -3,6 +3,10 @@
 import * as fs from "fs"
 import * as path from "path"
 import { pathToFileURL } from "url"
+
+import { isRecord } from "./utils/is-record.js"
+import { readSpecObject } from "./utils/read-spec-object.js"
+import { parseYaml } from "./utils/yaml.js"
 import {
   generateWithMetadata,
   type OpenAPISpec,
@@ -156,10 +160,10 @@ function parseArgs(args: string[]): ParsedArgs {
 
     if (arg === "--schema-version") {
       const next = args[index + 1]
-      if (!next || !["auto", "oas2", "oas3"].includes(next)) {
+      if (next !== "auto" && next !== "oas2" && next !== "oas3") {
         throw new Error("--schema-version requires auto, oas2, or oas3")
       }
-      parsed.schemaVersion = next as SchemaVersion
+      parsed.schemaVersion = next
       index += 1
       continue
     }
@@ -297,15 +301,15 @@ async function loadConfig(filePath: string): Promise<unknown> {
 }
 
 function validateConfig(config: unknown): asserts config is CliConfigFile {
-  if (!config || typeof config !== "object") {
+  if (!isRecord(config)) {
     throw new Error("Config file must export an object")
   }
 
-  if (!Array.isArray((config as CliConfigFile).schemas)) {
+  if (!Array.isArray(config.schemas)) {
     throw new Error("Config file must contain a 'schemas' array")
   }
 
-  for (const entry of (config as CliConfigFile).schemas) {
+  for (const entry of config.schemas) {
     if (!entry || typeof entry !== "object") {
       throw new Error("Each schema entry must be an object")
     }
@@ -339,10 +343,6 @@ function isValidExperimental(value: unknown): boolean {
     typeof treaty.output === "string" &&
     treaty.output !== ""
   )
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function resolvePath(filePath: string, baseDir: string): string {
@@ -417,10 +417,10 @@ function readSpec(filePath: string): OpenAPISpec {
   const content = fs.readFileSync(filePath, "utf8")
 
   if (filePath.endsWith(".yaml") || filePath.endsWith(".yml")) {
-    return Bun.YAML.parse(content) as OpenAPISpec
+    return parseYaml(content)
   }
 
-  return JSON.parse(content) as OpenAPISpec
+  return readSpecObject(JSON.parse(content))
 }
 
 main().catch((error) => {

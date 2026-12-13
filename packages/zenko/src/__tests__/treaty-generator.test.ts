@@ -32,7 +32,7 @@ function metadataFromSpec(spec: OpenAPISpec): Record<string, OperationMeta> {
 describe("generateTreatyModuleFromMetadata", () => {
   test("emits treaty module with nested routes for tictactoe", () => {
     const yaml = fs.readFileSync(tictactoeYamlPath, "utf8")
-    const spec = parseYaml(yaml) as OpenAPISpec
+    const spec = parseYaml(yaml)
     const metadata = metadataFromSpec(spec)
 
     const output = generateTreatyModuleFromMetadata(metadata, {

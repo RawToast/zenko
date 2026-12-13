@@ -715,7 +715,7 @@ describe("Configuration Options", () => {
         },
       }
 
-      const result = generate(spec as OpenAPISpec, {
+      const result = generate(spec, {
         strictDates: true,
         dateTimeOffset: ["DateTime"],
       })
@@ -748,7 +748,7 @@ describe("Configuration Options", () => {
         },
       }
 
-      const result = generate(spec as OpenAPISpec, {
+      const result = generate(spec, {
         strictDates: true,
         dateTimeOffset: ["Account"],
       })

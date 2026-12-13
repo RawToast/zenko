@@ -1,5 +1,6 @@
 import type { ZodType } from "zod"
 
+import { isRecord } from "./utils/is-record"
 import type {
   AnyOperationDefinition,
   TreatyOperationsClient,
@@ -112,7 +113,7 @@ async function readRawBody(response: Response): Promise<string> {
 }
 
 function mergePathInput(
-  req: TreatyRequest<Record<string, unknown>, unknown> | undefined
+  req: TreatyRequest | undefined
 ): Record<string, unknown> {
   const params = req?.params ?? {}
   const query = req?.query ?? {}
@@ -143,11 +144,20 @@ function pickSpecStatus(
   return "unlisted"
 }
 
+function copyHeaders(value: unknown): Record<string, string> {
+  if (!isRecord(value)) return {}
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      (entry): entry is [string, string] => typeof entry[1] === "string"
+    )
+  )
+}
+
 async function executeOperation(options: {
   baseUrl: string
   op: AnyOp
   meta: TreatyOperationMeta
-  req?: TreatyRequest<Record<string, unknown>, unknown>
+  req?: TreatyRequest
   fetchImpl: typeof fetch
 }): Promise<TreatyResult> {
   const { baseUrl, op, meta, req, fetchImpl } = options
@@ -180,11 +190,7 @@ async function executeOperation(options: {
 
   const url = joinUrl(baseUrl, pathStr)
 
-  const headerRecord: Record<string, string> = {
-    ...(req?.headers && typeof req.headers === "object"
-      ? (req.headers as Record<string, string>)
-      : {}),
-  }
+  const headerRecord = copyHeaders(req?.headers)
 
   let requestBody: string | ArrayBuffer | Blob | FormData | undefined
   if (!isGetOrHead && req?.body !== undefined) {
@@ -237,14 +243,18 @@ async function executeOperation(options: {
   return parseHttpError(op, meta, response, status, rawBody)
 }
 
+function isParser(value: unknown): value is Pick<ZodType, "safeParse"> {
+  return isRecord(value) && typeof value.safeParse === "function"
+}
+
 function parseSuccessResponse(
   op: AnyOp,
   response: Response,
   status: number,
   rawBody: string
 ): TreatyResult {
-  const schema = op.response as ZodType | undefined
-  if (!schema) {
+  const schema = op.response
+  if (!isParser(schema)) {
     return {
       kind: "success",
       status,
@@ -306,9 +316,7 @@ function parseHttpError(
 ): TreatyResult {
   const specStatus = pickSpecStatus(meta, status)
   const errKey = resolveErrorKey(meta, status)
-  const errSchema = (
-    errKey && op.errors && op.errors[errKey] ? op.errors[errKey] : undefined
-  ) as ZodType | undefined
+  const errSchema = errKey ? op.errors?.[errKey] : undefined
 
   const contentType = response.headers.get("content-type") ?? ""
   let parsed: unknown
@@ -331,7 +339,7 @@ function parseHttpError(
     parsed = rawBody === "" ? null : rawBody
   }
 
-  if (errSchema) {
+  if (isParser(errSchema)) {
     const result = errSchema.safeParse(parsed)
     if (!result.success) {
       return {
@@ -365,33 +373,40 @@ function parseHttpError(
 }
 
 /** Route-tree proxy (secondary API). */
-function isLeaf(node: unknown): node is {
-  method: string
-  path: string | (() => string) | ((params: Record<string, string>) => string)
-} {
-  if (typeof node !== "object" || node === null) return false
-  const n = node as Record<string, unknown>
+type RouteParams = Record<string, string | number>
+
+function isLeaf(node: unknown): node is RouteLeafInner {
+  if (!isRecord(node)) return false
   return (
-    typeof n.method === "string" &&
-    (typeof n.path === "function" || typeof n.path === "string")
+    typeof node.method === "string" &&
+    (typeof node.path === "function" || typeof node.path === "string")
   )
 }
 
 function resolvePath(
-  path: string | (() => string) | ((params: Record<string, string>) => string),
-  params: Record<string, string>
+  path: string | (() => string) | ((params: RouteParams) => string),
+  params: RouteParams
 ): string {
   if (typeof path === "string") return path
   if (path.length === 0) {
-    return (path as () => string)()
+    return Reflect.apply(path, undefined, [])
   }
-  return (path as (p: Record<string, string>) => string)(params)
+  return path(params)
+}
+
+function isRouteParams(value: unknown): value is RouteParams {
+  return (
+    isRecord(value) &&
+    Object.values(value).every(
+      (item) => typeof item === "string" || typeof item === "number"
+    )
+  )
 }
 
 function createRouteProxy(options: {
   baseUrl: string
-  node: RouteNodeExport | RouteLeafInner
-  params: Record<string, string>
+  node: RouteNodeExport
+  params: RouteParams
   fetchImpl: typeof fetch
 }): unknown {
   const { baseUrl, node, params, fetchImpl } = options
@@ -401,7 +416,7 @@ function createRouteProxy(options: {
       if (typeof prop === "symbol") return undefined
       if (prop === "then") return undefined
 
-      const child = (node as Record<string, unknown>)[prop] as unknown
+      const child = node[prop]
       if (child === undefined) return undefined
 
       if (isLeaf(child)) {
@@ -414,28 +429,28 @@ function createRouteProxy(options: {
         })
       }
 
+      if (!isRecord(child)) return undefined
       return createRouteProxy({
         baseUrl,
-        node: child as RouteNodeExport,
+        node: child,
         params,
         fetchImpl,
       })
     },
 
     apply(_, __, args: unknown[]) {
-      const arg = args[0] as Record<string, string> | undefined
-      if (!arg || typeof arg !== "object") {
+      const arg = args[0]
+      if (!isRouteParams(arg)) {
         throw new TypeError("Expected a path parameter object")
       }
 
-      const nodeRecord = node as Record<string, unknown>
-      const dynamicKey = Object.keys(nodeRecord).find((k) => k.startsWith(":"))
+      const dynamicKey = Object.keys(node).find((k) => k.startsWith(":"))
       if (!dynamicKey) {
         throw new TypeError("No dynamic path segment here")
       }
 
-      const child = nodeRecord[dynamicKey]
-      if (child === undefined) {
+      const child = node[dynamicKey]
+      if (!isRecord(child)) {
         throw new TypeError(`Missing route segment ${dynamicKey}`)
       }
 
@@ -447,7 +462,7 @@ function createRouteProxy(options: {
 
       return createRouteProxy({
         baseUrl,
-        node: child as RouteNodeExport,
+        node: child,
         params: merged,
         fetchImpl,
       })
@@ -457,13 +472,13 @@ function createRouteProxy(options: {
 
 type RouteLeafInner = {
   method: string
-  path: string | (() => string) | ((params: Record<string, string>) => string)
+  path: string | (() => string) | ((params: RouteParams) => string)
 }
 
 function createLeafCaller(options: {
   baseUrl: string
   leaf: RouteLeafInner
-  params: Record<string, string>
+  params: RouteParams
   fetchImpl: typeof fetch
 }) {
   const { baseUrl, leaf, params, fetchImpl } = options
@@ -491,18 +506,16 @@ function createLeafCaller(options: {
     }
     let url = joinUrl(baseUrl, pathStr)
 
-    const query = isGetOrHead
-      ? (body as { query?: Record<string, unknown> } | undefined)?.query
-      : init?.query
-    if (query && typeof query === "object") {
-      url += buildQueryString(query)
+    const requestOptions = isGetOrHead
+      ? isRecord(body)
+        ? body
+        : undefined
+      : init
+    if (isRecord(requestOptions?.query)) {
+      url += buildQueryString(requestOptions.query)
     }
 
-    const headers: Record<string, string> = {
-      ...(isGetOrHead
-        ? (body as { headers?: Record<string, string> } | undefined)?.headers
-        : init?.headers),
-    }
+    const headers = copyHeaders(requestOptions?.headers)
 
     let requestBody: string | ArrayBuffer | Blob | FormData | undefined
     if (!isGetOrHead && body !== undefined) {
@@ -582,18 +595,18 @@ function createLeafCaller(options: {
   }
 }
 
-function createRouteTreeClient<const R extends TreatyRoutesConstraint>(config: {
+function createRouteTreeClient(config: {
   baseUrl: string
-  routes: R
+  routes: TreatyRoutesConstraint
   fetch?: typeof fetch
-}): TreatyRouteTreeClient<R> {
+}): unknown {
   const fetchImpl = config.fetch ?? globalThis.fetch
   return createRouteProxy({
     baseUrl: config.baseUrl,
-    node: config.routes as RouteNodeExport,
+    node: config.routes,
     params: {},
     fetchImpl,
-  }) as TreatyRouteTreeClient<R>
+  })
 }
 
 /** @experimental */
@@ -630,37 +643,24 @@ export function createTreatyClient(
         routes: TreatyRoutesConstraint
         fetch?: typeof fetch
       }
-): any {
+): unknown {
   if ("operations" in config) {
-    return createTreatyOperationClient(
-      config as {
-        baseUrl: string
-        operations: Record<string, AnyOp>
-        operationMetadata: Record<string, TreatyOperationMeta>
-        options?: TreatyClientOptions
-      }
-    )
+    return createTreatyOperationClient(config)
   }
-  return createRouteTreeClient(
-    config as {
-      baseUrl: string
-      routes: TreatyRoutesConstraint
-      fetch?: typeof fetch
-    }
-  )
+  return createRouteTreeClient(config)
 }
 
-function createTreatyOperationClient<
-  const T extends Record<string, AnyOp>,
-  const TMeta extends Record<keyof T & string, TreatyOperationMeta>,
->(config: {
+function createTreatyOperationClient(config: {
   baseUrl: string
-  operations: T
-  operationMetadata: TMeta
+  operations: Record<string, AnyOp>
+  operationMetadata: Record<string, TreatyOperationMeta>
   options?: TreatyClientOptions
-}): TreatyOperationsClient<T, TMeta> {
+}) {
   const fetchImpl = config.options?.fetch ?? globalThis.fetch
-  const out = {} as Record<string, unknown>
+  const out: Record<
+    string,
+    (request?: TreatyRequest) => Promise<TreatyResult>
+  > = {}
 
   for (const key of Object.keys(config.operations)) {
     const op = config.operations[key]!
@@ -669,7 +669,7 @@ function createTreatyOperationClient<
       throw new Error(`Missing operationMetadata for "${key}"`)
     }
 
-    out[key] = (req?: TreatyRequest<Record<string, unknown>, unknown>) =>
+    out[key] = (req?: TreatyRequest) =>
       executeOperation({
         baseUrl: config.baseUrl,
         op,
@@ -679,5 +679,5 @@ function createTreatyOperationClient<
       })
   }
 
-  return out as TreatyOperationsClient<T, TMeta>
+  return out
 }

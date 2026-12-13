@@ -45,6 +45,15 @@ const webhookOnlySpec: OpenAPISpec = {
 }
 
 describe("Webhook Example", () => {
+  test("accepts empty YAML paths and webhooks", () => {
+    const spec = parseYaml("openapi: 3.1.0\ninfo: {}\npaths:\nwebhooks:\n")
+    expect(spec.paths).toEqual({})
+    expect(spec.webhooks).toBeUndefined()
+    expect(generate(spec)).toEqual(
+      generate({ openapi: "3.1.0", info: {}, paths: {} })
+    )
+  })
+
   test("should process webhook operations", () => {
     const result = generate(webhookOnlySpec)
 
@@ -61,7 +70,7 @@ describe("Webhook Example", () => {
 
   test("should generate complete TypeScript output for webhook-only spec", () => {
     const webhookContent = fs.readFileSync(webhookExampleYamlPath, "utf8")
-    const specYaml = parseYaml(webhookContent) as OpenAPISpec
+    const specYaml = parseYaml(webhookContent)
     const result = generate(specYaml)
 
     expect(result).toMatchSnapshot("webhook-complete-output")
@@ -254,9 +263,7 @@ test.each([undefined, "pet-arrived", "petArrived"])(
 test.each([true, false])(
   "train-travel keeps webhook schemas out of treaty with types.emit=%s",
   async (emit) => {
-    const spec = parseYaml(
-      fs.readFileSync(trainTravelYamlPath, "utf8")
-    ) as OpenAPISpec
+    const spec = parseYaml(fs.readFileSync(trainTravelYamlPath, "utf8"))
     const { file, mod } = await generateAndLoad(`train-${emit}`, spec, {
       types: { emit },
     })

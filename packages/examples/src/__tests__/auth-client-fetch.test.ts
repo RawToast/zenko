@@ -1,5 +1,11 @@
-import { describe, it, expect, afterEach, mock } from "bun:test"
+import { describe, it, expect, afterEach } from "bun:test"
+import { setupFetchMock } from "./fetch-mock"
 import { AuthClientFetch } from "~/auth-client-fetch"
+
+function getFormData(options?: RequestInit) {
+  if (!(options?.body instanceof FormData)) throw new Error("Expected FormData")
+  return options.body
+}
 
 describe("AuthClientFetch", () => {
   const originalFetch = global.fetch
@@ -40,8 +46,8 @@ describe("AuthClientFetch", () => {
       )
 
       // Verify body is URL-encoded
-      const [, options] = fetchMock.mock.calls[0] as [string, RequestInit]
-      expect(options.body).toBe(
+      const options = fetchMock.mock.calls[0]?.[1]
+      expect(options?.body).toBe(
         "email=user%40example.com&password=secret123&staySignedIn=true"
       )
 
@@ -65,9 +71,9 @@ describe("AuthClientFetch", () => {
         password: "pass",
       })
 
-      const [, options] = fetchMock.mock.calls[0] as [string, RequestInit]
+      const options = fetchMock.mock.calls[0]?.[1]
       // staySignedIn defaults to false
-      expect(options.body).toBe(
+      expect(options?.body).toBe(
         "email=test%40test.com&password=pass&staySignedIn=false"
       )
     })
@@ -123,8 +129,9 @@ describe("AuthClientFetch", () => {
         })
       )
 
-      const [, options] = fetchMock.mock.calls[0] as [string, RequestInit]
-      const body = options.body as string
+      const options = fetchMock.mock.calls[0]?.[1]
+      const body = options?.body
+      if (typeof body !== "string") throw new Error("Expected a string body")
       expect(body).toContain("email=newuser%40example.com")
       expect(body).toContain("password=securepass123")
       expect(body).toContain("displayName=New+User")
@@ -184,10 +191,10 @@ describe("AuthClientFetch", () => {
       )
 
       // Verify FormData is sent (no Content-Type header - browser sets it with boundary)
-      const [, options] = fetchMock.mock.calls[0] as [string, RequestInit]
-      expect(options.body).toBeInstanceOf(FormData)
+      const options = fetchMock.mock.calls[0]?.[1]
+      expect(options?.body).toBeInstanceOf(FormData)
 
-      const formData = options.body as FormData
+      const formData = getFormData(options)
       expect(formData.get("image")).toBeInstanceOf(Blob)
       expect(formData.get("cropX")).toBe("10")
       expect(formData.get("cropY")).toBe("20")
@@ -210,8 +217,8 @@ describe("AuthClientFetch", () => {
 
       await client.uploadAvatar({ image: imageBlob })
 
-      const [, options] = fetchMock.mock.calls[0] as [string, RequestInit]
-      const formData = options.body as FormData
+      const options = fetchMock.mock.calls[0]?.[1]
+      const formData = getFormData(options)
 
       expect(formData.get("image")).toBeInstanceOf(Blob)
       expect(formData.get("cropX")).toBeNull()
@@ -259,8 +266,8 @@ describe("AuthClientFetch", () => {
         })
       )
 
-      const [, options] = fetchMock.mock.calls[0] as [string, RequestInit]
-      const formData = options.body as FormData
+      const options = fetchMock.mock.calls[0]?.[1]
+      const formData = getFormData(options)
 
       expect(formData.get("displayName")).toBe("Updated Name")
       expect(formData.get("bio")).toBe("Hello world")
@@ -295,8 +302,8 @@ describe("AuthClientFetch", () => {
         bio: "New bio only",
       })
 
-      const [, options] = fetchMock.mock.calls[0] as [string, RequestInit]
-      const formData = options.body as FormData
+      const options = fetchMock.mock.calls[0]?.[1]
+      const formData = getFormData(options)
 
       expect(formData.get("bio")).toBe("New bio only")
       expect(formData.get("avatar")).toBeNull()
@@ -334,8 +341,8 @@ describe("AuthClientFetch", () => {
         })
       )
 
-      const [, options] = fetchMock.mock.calls[0] as [string, RequestInit]
-      const formData = options.body as FormData
+      const options = fetchMock.mock.calls[0]?.[1]
+      const formData = getFormData(options)
 
       expect(formData.get("category")).toBe("bug")
       expect(formData.get("message")).toBe(
@@ -369,8 +376,8 @@ describe("AuthClientFetch", () => {
         attachments: [attachment1, attachment2, attachment3],
       })
 
-      const [, options] = fetchMock.mock.calls[0] as [string, RequestInit]
-      const formData = options.body as FormData
+      const options = fetchMock.mock.calls[0]?.[1]
+      const formData = getFormData(options)
 
       expect(formData.get("category")).toBe("feature")
       expect(formData.get("attachments[0]")).toBeInstanceOf(Blob)
@@ -394,8 +401,8 @@ describe("AuthClientFetch", () => {
         message: "How do I reset my password?",
       })
 
-      const [, options] = fetchMock.mock.calls[0] as [string, RequestInit]
-      const formData = options.body as FormData
+      const options = fetchMock.mock.calls[0]?.[1]
+      const formData = getFormData(options)
 
       // Default priority is "medium" from schema
       expect(formData.get("priority")).toBe("medium")
@@ -450,7 +457,8 @@ describe("AuthClientFetch", () => {
 
       expect(
         client.submitFeedback({
-          category: "invalid" as "bug",
+          // @ts-expect-error Exercise runtime validation of an invalid category.
+          category: "invalid",
           message: "Test message",
         })
       ).rejects.toThrow()
@@ -467,9 +475,3 @@ describe("AuthClientFetch", () => {
     })
   })
 })
-
-function setupFetchMock() {
-  const fetchMock = mock<typeof fetch>()
-  global.fetch = fetchMock as unknown as typeof fetch
-  return fetchMock
-}

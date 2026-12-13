@@ -17,9 +17,9 @@ import { generate, type GenerateOptions, type OpenAPISpec } from "../zenko"
 type Parser = Pick<ZodType, "safeParse">
 type GeneratedModule = Record<string, Parser>
 
-const spec = parseYaml(
-  fs.readFileSync(schemaEdgeCasesYamlPath, "utf8")
-) as OpenAPISpec
+const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+
+const edgeCaseSpec = parseYaml(fs.readFileSync(schemaEdgeCasesYamlPath, "utf8"))
 
 const tempDir = fs.mkdtempSync(path.join(import.meta.dir, ".generated-"))
 
@@ -31,7 +31,7 @@ function writeGenerated(name: string, options?: GenerateOptions): string {
   const file = path.join(tempDir, `${name}.ts`)
   fs.writeFileSync(
     file,
-    generate(spec, { types: { helpers: "inline" }, ...options })
+    generate(edgeCaseSpec, { types: { helpers: "inline" }, ...options })
   )
   return file
 }
@@ -348,6 +348,17 @@ function generateInline(
   fs.writeFileSync(file, generate(inlineSpec, options))
   return file
 }
+
+const optionSchema = (value: string) => ({
+  type: "object",
+  properties: { kind: { type: "string" }, [value]: {} },
+})
+
+const kindSchema = (value?: string) => ({
+  type: "object",
+  required: ["kind"],
+  properties: { kind: value ? { const: value } : { type: "string" } },
+})
 
 describe("inline specs", () => {
   test("a nullable required-only allOf part preserves the open enum output", async () => {
@@ -862,12 +873,6 @@ describe("inline specs", () => {
   })
 
   test("defaults the emitted validator accepts are kept", async () => {
-    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
-    const kind = (value?: string) => ({
-      type: "object",
-      required: ["kind"],
-      properties: { kind: value ? { const: value } : { type: "string" } },
-    })
     const pet = {
       oneOf: [ref("Cat"), ref("Dog")],
       discriminator: {
@@ -878,8 +883,8 @@ describe("inline specs", () => {
     const file = generateInline(
       "accepted-defaults",
       {
-        Cat: kind("cat"),
-        Dog: kind("dog"),
+        Cat: kindSchema("cat"),
+        Dog: kindSchema("dog"),
         Count: { type: "integer", enum: [1, 2] },
         Pinned: { enum: ["a", "b"], const: "a" },
         Optional: { type: "object", properties: { key: { type: "string" } } },
@@ -942,7 +947,6 @@ describe("inline specs", () => {
   })
 
   test("defaults in recursive schemas follow the emitted validators", async () => {
-    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
     const file = generateInline(
       "recursive-defaults",
       {
@@ -1008,7 +1012,6 @@ describe("inline specs", () => {
   })
 
   test("a shared allOf keeps each component's merge decision", async () => {
-    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
     // One object in two places, as a YAML anchor produces.
     const shared = { allOf: [ref("Required"), ref("Linked")] }
     const file = generateInline(
@@ -1040,7 +1043,6 @@ describe("inline specs", () => {
   })
 
   test("a shared property keeps each component's default decision", async () => {
-    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
     // One object in two places, as a YAML anchor produces.
     const shared = { ...ref("Node"), default: {} }
     const file = generateInline(
@@ -1071,7 +1073,6 @@ describe("inline specs", () => {
   })
 
   test("an allOf reads a referenced part's defaults from that component", async () => {
-    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
     const empty = { type: "object", properties: {} }
     const file = generateInline("allof-ref-default", {
       A: {
@@ -1334,13 +1335,9 @@ describe("inline specs", () => {
   })
 
   test("renamed discriminated options keep the discriminator required", async () => {
-    const option = (value: string) => ({
-      type: "object",
-      properties: { kind: { type: "string" }, [value]: {} },
-    })
     const file = generateInline("renamed-discriminator", {
-      string: option("text"),
-      "event-count": option("count"),
+      string: optionSchema("text"),
+      "event-count": optionSchema("count"),
       Choice: {
         oneOf: [
           { $ref: "#/components/schemas/string" },
@@ -1551,12 +1548,12 @@ describe("inline specs", () => {
   }
 
   test("inline bodies check property defaults against referenced components", async () => {
-    const ref = { $ref: "#/components/schemas/S" }
+    const schemaRef = ref("S")
     const schema = {
       type: "object",
       properties: {
-        skipped: { ...ref, default: "b" },
-        kept: { ...ref, default: "a" },
+        skipped: { ...schemaRef, default: "b" },
+        kept: { ...schemaRef, default: "a" },
       },
     }
     const content = { "application/json": { schema } }
@@ -1656,7 +1653,6 @@ describe("inline specs", () => {
   })
 
   test("shared references are resolved once", async () => {
-    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
     const schemas: Record<string, unknown> = {
       A0: { type: "object", properties: { a: { type: "string" } } },
       B0: { type: "object", properties: { b: { type: "string" } } },
@@ -1707,7 +1703,6 @@ describe("nullable resolution", () => {
     expectTypecheck(generateInline("aliases", schemas))
   })
 
-  const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
   const merge = (name: string) => ({
     allOf: [
       ref(name),
@@ -1754,13 +1749,12 @@ describe("nullable resolution", () => {
   })
 })
 
-describe("names TypeScript rejects as type aliases", () => {
-  const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
-  const response = (content: Record<string, unknown>) => ({
-    description: "ok",
-    content,
-  })
+const response = (content: Record<string, unknown>) => ({
+  description: "ok",
+  content,
+})
 
+describe("names TypeScript rejects as type aliases", () => {
   test("are prefixed, with open enum options", async () => {
     const file = generateInline(
       "value-names",
@@ -1846,6 +1840,11 @@ void checks;
   })
 })
 
+const requestBodySchema = (schema: unknown) => ({
+  requestBody: { content: { "application/json": { schema } } },
+  responses: { "200": { description: "ok" } },
+})
+
 describe("operation filtering", () => {
   test("unselected schemas do not take names", async () => {
     const file = path.join(tempDir, "filtered.ts")
@@ -1893,11 +1892,6 @@ describe("operation filtering", () => {
   })
 
   test("an inline body ignores discriminators of unselected schemas", async () => {
-    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
-    const body = (schema: unknown) => ({
-      requestBody: { content: { "application/json": { schema } } },
-      responses: { "200": { description: "ok" } },
-    })
     const file = path.join(tempDir, "filtered-discriminator.ts")
     const filteredSpec = {
       openapi: "3.0.3",
@@ -1906,13 +1900,15 @@ describe("operation filtering", () => {
         "/items": {
           post: {
             operationId: "createItem",
-            ...body({
+            ...requestBodySchema({
               type: "object",
               properties: { kind: { type: "string" }, b: { type: "number" } },
             }),
           },
         },
-        "/pets": { post: { operationId: "createPet", ...body(ref("Pet")) } },
+        "/pets": {
+          post: { operationId: "createPet", ...requestBodySchema(ref("Pet")) },
+        },
       },
       components: {
         schemas: {
@@ -1940,14 +1936,13 @@ describe("operation filtering", () => {
   })
 })
 
-describe("allOf with validators that cannot be merged", () => {
-  const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
-  const field = (name: string) => ({
-    type: "object",
-    properties: { [name]: { type: "string" } },
-    required: [name],
-  })
+const field = (name: string) => ({
+  type: "object",
+  properties: { [name]: { type: "string" } },
+  required: [name],
+})
 
+describe("allOf with validators that cannot be merged", () => {
   test("loads a recursive extension and validates nested children", async () => {
     const file = generateInline("recursive-extension", {
       Tree: {
@@ -2063,13 +2058,12 @@ describe("allOf with validators that cannot be merged", () => {
   })
 })
 
-describe("allOf with a part that forbids additional properties", () => {
-  const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
-  const object = (name: string) => ({
-    type: "object",
-    properties: { [name]: { type: "number" } },
-  })
+const object = (name: string) => ({
+  type: "object",
+  properties: { [name]: { type: "number" } },
+})
 
+describe("allOf with a part that forbids additional properties", () => {
   test("intersections reject undeclared keys before they are stripped", async () => {
     const choice = { oneOf: [object("b"), { type: "string" }] }
     const refined = { ...object("b"), not: { required: ["z"] } }

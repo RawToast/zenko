@@ -2,12 +2,12 @@ import { describe, test, expect } from "bun:test"
 import * as fs from "fs"
 import { complexCompositionYamlPath } from "@zenko/specs"
 import { parseYaml } from "../utils/yaml"
-import { generate, type OpenAPISpec } from "../zenko"
+import { generate } from "../zenko"
 
 describe("Complex Composition", () => {
   test("generates complete TypeScript output", () => {
     const specContent = fs.readFileSync(complexCompositionYamlPath, "utf8")
-    const specYaml = parseYaml(specContent) as OpenAPISpec
+    const specYaml = parseYaml(specContent)
     const result = generate(specYaml)
 
     expect(result).toMatchSnapshot("complex-composition-complete-output")
@@ -15,7 +15,7 @@ describe("Complex Composition", () => {
 
   test("handles allOf with multiple schema references", () => {
     const specContent = fs.readFileSync(complexCompositionYamlPath, "utf8")
-    const specYaml = parseYaml(specContent) as OpenAPISpec
+    const specYaml = parseYaml(specContent)
     const result = generate(specYaml)
 
     // BaseEntity uses allOf with three refs + inline object
@@ -30,7 +30,7 @@ describe("Complex Composition", () => {
 
   test("handles oneOf with allOf variants", () => {
     const specContent = fs.readFileSync(complexCompositionYamlPath, "utf8")
-    const specYaml = parseYaml(specContent) as OpenAPISpec
+    const specYaml = parseYaml(specContent)
     const result = generate(specYaml)
 
     // Entity is oneOf with three variants, each using allOf
@@ -45,7 +45,7 @@ describe("Complex Composition", () => {
 
   test("handles discriminated unions with const discriminators", () => {
     const specContent = fs.readFileSync(complexCompositionYamlPath, "utf8")
-    const specYaml = parseYaml(specContent) as OpenAPISpec
+    const specYaml = parseYaml(specContent)
     const result = generate(specYaml)
 
     // Entity has discriminator on 'type' property
@@ -64,7 +64,7 @@ describe("Complex Composition", () => {
 
   test("handles anyOf inside allOf", () => {
     const specContent = fs.readFileSync(complexCompositionYamlPath, "utf8")
-    const specYaml = parseYaml(specContent) as OpenAPISpec
+    const specYaml = parseYaml(specContent)
     const result = generate(specYaml)
 
     // Resource uses allOf with anyOf for metadata
@@ -80,7 +80,7 @@ describe("Complex Composition", () => {
 
   test("handles nested oneOf inside allOf", () => {
     const specContent = fs.readFileSync(complexCompositionYamlPath, "utf8")
-    const specYaml = parseYaml(specContent) as OpenAPISpec
+    const specYaml = parseYaml(specContent)
     const result = generate(specYaml)
 
     // ConfigurableItem has allOf with oneOf inside
@@ -96,7 +96,7 @@ describe("Complex Composition", () => {
 
   test("handles complex nested composition in ComplexValidation", () => {
     const specContent = fs.readFileSync(complexCompositionYamlPath, "utf8")
-    const specYaml = parseYaml(specContent) as OpenAPISpec
+    const specYaml = parseYaml(specContent)
     const result = generate(specYaml)
 
     // ComplexValidation has oneOf with allOf inside
@@ -111,7 +111,7 @@ describe("Complex Composition", () => {
 
   test("handles not keyword", () => {
     const specContent = fs.readFileSync(complexCompositionYamlPath, "utf8")
-    const specYaml = parseYaml(specContent) as OpenAPISpec
+    const specYaml = parseYaml(specContent)
     const result = generate(specYaml)
 
     // NotEmptyString uses 'not' to exclude empty strings
@@ -124,7 +124,7 @@ describe("Complex Composition", () => {
 
   test("handles anyOf with mixed types", () => {
     const specContent = fs.readFileSync(complexCompositionYamlPath, "utf8")
-    const specYaml = parseYaml(specContent) as OpenAPISpec
+    const specYaml = parseYaml(specContent)
     const result = generate(specYaml)
 
     // FlexibleValue has anyOf with string, number, and object
@@ -139,7 +139,7 @@ describe("Complex Composition", () => {
 
   test("handles recursive schemas", () => {
     const specContent = fs.readFileSync(complexCompositionYamlPath, "utf8")
-    const specYaml = parseYaml(specContent) as OpenAPISpec
+    const specYaml = parseYaml(specContent)
     const result = generate(specYaml)
 
     // HierarchicalData references itself in children
@@ -151,7 +151,7 @@ describe("Complex Composition", () => {
 
   test("handles null in anyOf", () => {
     const specContent = fs.readFileSync(complexCompositionYamlPath, "utf8")
-    const specYaml = parseYaml(specContent) as OpenAPISpec
+    const specYaml = parseYaml(specContent)
     const result = generate(specYaml)
 
     // HierarchicalData.parent is anyOf with null
@@ -165,7 +165,7 @@ describe("Complex Composition", () => {
 
   test("handles multiple discriminators in nested structures", () => {
     const specContent = fs.readFileSync(complexCompositionYamlPath, "utf8")
-    const specYaml = parseYaml(specContent) as OpenAPISpec
+    const specYaml = parseYaml(specContent)
     const result = generate(specYaml)
 
     // ContentBlock has blockType discriminator
@@ -180,7 +180,7 @@ describe("Complex Composition", () => {
 
   test("handles ExtendedMetadata which uses allOf to extend SimpleMetadata", () => {
     const specContent = fs.readFileSync(complexCompositionYamlPath, "utf8")
-    const specYaml = parseYaml(specContent) as OpenAPISpec
+    const specYaml = parseYaml(specContent)
     const result = generate(specYaml)
 
     // ExtendedMetadata extends SimpleMetadata using allOf
@@ -210,7 +210,7 @@ components:
         foo:
           type: string
 `
-    const specYaml = parseYaml(specContent) as OpenAPISpec
+    const specYaml = parseYaml(specContent)
     const result = generate(specYaml)
 
     expect(result).toContain(
@@ -234,7 +234,7 @@ components:
           type: string
           enum: ["only"]
 `
-    const specYaml = parseYaml(specContent) as OpenAPISpec
+    const specYaml = parseYaml(specContent)
     const result = generate(specYaml)
 
     expect(result).toContain('kind: z.literal("only").optional()')
@@ -242,7 +242,7 @@ components:
 
   test("maintains correct schema dependency order", () => {
     const specContent = fs.readFileSync(complexCompositionYamlPath, "utf8")
-    const specYaml = parseYaml(specContent) as OpenAPISpec
+    const specYaml = parseYaml(specContent)
     const result = generate(specYaml)
 
     // Base schemas should come before composed schemas
@@ -262,7 +262,7 @@ components:
 
   test("generates all expected schemas", () => {
     const specContent = fs.readFileSync(complexCompositionYamlPath, "utf8")
-    const specYaml = parseYaml(specContent) as OpenAPISpec
+    const specYaml = parseYaml(specContent)
     const result = generate(specYaml)
 
     // All schemas should be present
@@ -301,7 +301,7 @@ components:
 
   test("generates operation objects", () => {
     const specContent = fs.readFileSync(complexCompositionYamlPath, "utf8")
-    const specYaml = parseYaml(specContent) as OpenAPISpec
+    const specYaml = parseYaml(specContent)
     const result = generate(specYaml)
 
     expect(result).toContain("export const createEntity:")
@@ -311,7 +311,7 @@ components:
 
   test("handles default values in nested compositions", () => {
     const specContent = fs.readFileSync(complexCompositionYamlPath, "utf8")
-    const specYaml = parseYaml(specContent) as OpenAPISpec
+    const specYaml = parseYaml(specContent)
     const result = generate(specYaml)
 
     // CodeBlock has lineNumbers with default: true

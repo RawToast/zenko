@@ -1,3 +1,4 @@
+import { isOperation, type OpenAPIOperation } from "../utils/operation-lookup"
 import { GeneratedNames } from "../utils/generated-names"
 import { extractRefName } from "../utils/topological-sort"
 import { capitalize } from "../utils/string-utils"
@@ -46,13 +47,11 @@ export function parseOperations(
       for (const [method, operation] of Object.entries(pathItem)) {
         const normalizedMethod = method.toLowerCase()
         if (!isRequestMethod(normalizedMethod)) continue
-        if (!(operation as { operationId?: string }).operationId) continue
+        if (!isOperation(operation)) continue
 
         if (
           options.operationIds &&
-          !options.operationIds.has(
-            (operation as { operationId: string }).operationId
-          )
+          !options.operationIds.has(operation.operationId)
         )
           continue
         const pathParams = extractPathParams(path)
@@ -66,7 +65,7 @@ export function parseOperations(
           inlineErrorTypes,
         } = getResponseTypes(
           operation,
-          (operation as { operationId: string }).operationId,
+          operation.operationId,
           nameMap,
           names,
           spec
@@ -78,13 +77,12 @@ export function parseOperations(
 
         operations.push({
           source: "path",
-          operationId: (operation as { operationId: string }).operationId,
+          operationId: operation.operationId,
           path,
           method: normalizedMethod,
           pathParams,
           queryParams,
-          hasRequestBody:
-            (operation as { requestBody?: unknown }).requestBody !== undefined,
+          hasRequestBody: operation.requestBody !== undefined,
           requestType,
           responseType: successResponse,
           successResponses,
@@ -104,14 +102,12 @@ export function parseOperations(
       for (const [method, operation] of Object.entries(webhookItem)) {
         const normalizedMethod = method.toLowerCase()
         if (!isRequestMethod(normalizedMethod)) continue
-        if (!(operation as { operationId?: string }).operationId) continue
+        if (!isOperation(operation)) continue
 
         const path = webhookName
         if (
           options.operationIds &&
-          !options.operationIds.has(
-            (operation as { operationId: string }).operationId
-          )
+          !options.operationIds.has(operation.operationId)
         )
           continue
         const pathParams = extractPathParams(path)
@@ -125,7 +121,7 @@ export function parseOperations(
           inlineErrorTypes,
         } = getResponseTypes(
           operation,
-          (operation as { operationId: string }).operationId,
+          operation.operationId,
           nameMap,
           names,
           spec
@@ -141,13 +137,12 @@ export function parseOperations(
 
         operations.push({
           source: "webhook",
-          operationId: (operation as { operationId: string }).operationId,
+          operationId: operation.operationId,
           path,
           method: normalizedMethod,
           pathParams,
           queryParams,
-          hasRequestBody:
-            (operation as { requestBody?: unknown }).requestBody !== undefined,
+          hasRequestBody: operation.requestBody !== undefined,
           requestType,
           responseType: successResponse,
           successResponses,
@@ -167,7 +162,7 @@ export function parseOperations(
 
 function collectParameters(
   pathItem: Record<string, unknown>,
-  operation: unknown,
+  operation: OpenAPIOperation,
   spec: OpenAPISpec
 ): any[] {
   const parametersMap = new Map<string, any>()
@@ -183,8 +178,8 @@ function collectParameters(
     }
   }
 
-  addParameters((pathItem as any).parameters)
-  addParameters((operation as any).parameters)
+  addParameters(pathItem.parameters)
+  addParameters(operation.parameters)
 
   return Array.from(parametersMap.values())
 }
@@ -220,7 +215,7 @@ function extractPathParams(path: string): PathParam[] {
  * @returns The resolved request type name, or `undefined` when no supported request schema is available
  */
 function getRequestType(
-  operation: any,
+  operation: OpenAPIOperation,
   nameMap: Map<string, string> | undefined,
   names: GeneratedNames,
   isOas31: boolean
@@ -243,9 +238,8 @@ function getRequestType(
  * @param operation - OpenAPI Operation object to inspect for a `requestBody`
  * @returns The first available schema for content types `application/json`, `multipart/form-data`, or `application/x-www-form-urlencoded`, or `undefined` if none is present
  */
-function getRequestBodySchema(operation: any): any | undefined {
-  const content: Record<string, any> | undefined =
-    operation?.requestBody?.content
+function getRequestBodySchema(operation: OpenAPIOperation) {
+  const content = operation.requestBody?.content
   if (!content || Object.keys(content).length === 0) return undefined
 
   const preferredTypes = [
@@ -271,7 +265,7 @@ function getRequestBodySchema(operation: any): any | undefined {
  * @returns An object containing `successResponse`, the chosen success response type name (if any), and `errors`, a mapping of error identifiers to error type names (if any).
  */
 function getResponseTypes(
-  operation: any,
+  operation: OpenAPIOperation,
   operationId: string,
   nameMap: Map<string, string> | undefined,
   names: GeneratedNames,
@@ -290,7 +284,7 @@ function getResponseTypes(
   const errorEntries: Array<{ code: string; schema: any }> = []
 
   for (const [statusCode, response] of Object.entries(responses)) {
-    const content = (response as any)?.content
+    const content = response?.content
     if (!content || Object.keys(content).length === 0) {
       if (statusCode === "204" || /^3\d\d$/.test(statusCode)) {
         successCodes.set(statusCode, "undefined")
@@ -439,12 +433,12 @@ function getRequestHeaders(parameters: any[]): RequestHeader[] {
   const headers: RequestHeader[] = []
 
   for (const param of parameters ?? []) {
-    if ((param as any).in === "header") {
+    if (param.in === "header") {
       headers.push({
-        name: (param as any).name,
-        description: (param as any).description,
-        schema: (param as any).schema,
-        required: (param as any).required,
+        name: param.name,
+        description: param.description,
+        schema: param.schema,
+        required: param.required,
       })
     }
   }
@@ -456,12 +450,12 @@ function getQueryParams(parameters: any[]): QueryParam[] {
   const queryParams: QueryParam[] = []
 
   for (const param of parameters ?? []) {
-    if ((param as any).in === "query") {
+    if (param.in === "query") {
       queryParams.push({
-        name: (param as any).name,
-        description: (param as any).description,
-        schema: (param as any).schema,
-        required: (param as any).required,
+        name: param.name,
+        description: param.description,
+        schema: param.schema,
+        required: param.required,
       })
     }
   }
@@ -470,20 +464,20 @@ function getQueryParams(parameters: any[]): QueryParam[] {
 }
 
 function getOperationSecurity(
-  operation: unknown,
+  operation: OpenAPIOperation,
   spec: OpenAPISpec
 ): SecurityRequirement[] | undefined {
-  const opSecurity = (operation as any).security
+  const opSecurity = operation.security
 
   // Explicit per-operation security (including empty array = no auth)
   if (Array.isArray(opSecurity)) {
     if (opSecurity.length === 0) return []
-    return opSecurity as SecurityRequirement[]
+    return opSecurity
   }
 
   // Fall back to global security
   if (Array.isArray(spec.security) && spec.security.length > 0) {
-    return spec.security as SecurityRequirement[]
+    return spec.security
   }
 
   return undefined

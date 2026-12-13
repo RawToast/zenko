@@ -1,5 +1,6 @@
 import { pathToFileURL } from "node:url"
 
+import { isRecord } from "./utils/is-record"
 import {
   buildTreatyRouteTree,
   emitTreatyRouteTree,
@@ -15,7 +16,7 @@ export function generateTreatyModuleFromMetadata(
   if (!tree.ok) {
     throw tree.error
   }
-  const exportNames = Object.keys(metadata).sort()
+  const exportNames = Object.keys(metadata).toSorted()
   const routeBody = emitTreatyRouteTree(tree.value)
 
   const metaLiteral = JSON.stringify(metadata)
@@ -68,6 +69,17 @@ export function generateTreatyModuleFromMetadata(
   return lines.join("\n")
 }
 
+function isMetadata(
+  value: Record<string, unknown>
+): value is Record<string, OperationMeta> {
+  return Object.values(value).every(
+    (entry) =>
+      isRecord(entry) &&
+      typeof entry.method === "string" &&
+      typeof entry.path === "string"
+  )
+}
+
 /** @experimental */
 export async function generateTreatyModule(options: {
   inputFile: string
@@ -82,7 +94,10 @@ export async function generateTreatyModule(options: {
     )
   }
 
-  const metadata = mod.operationMetadata as Record<string, OperationMeta>
+  const metadata: unknown = mod.operationMetadata
+  if (!isRecord(metadata) || !isMetadata(metadata)) {
+    throw new Error(`Invalid operationMetadata export in ${options.inputFile}`)
+  }
   return generateTreatyModuleFromMetadata(metadata, {
     importPath: options.importPath,
   })

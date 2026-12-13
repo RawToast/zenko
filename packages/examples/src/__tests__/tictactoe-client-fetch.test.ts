@@ -1,11 +1,6 @@
-import { describe, test, expect, afterEach, mock } from "bun:test"
+import { describe, test, expect, afterEach } from "bun:test"
+import { setupFetchMock } from "./fetch-mock"
 import { TicTacToeClientFetch } from "~/tictactoe-client-fetch"
-
-function setupFetchMock() {
-  const fetchMock = mock<typeof fetch>()
-  global.fetch = fetchMock as unknown as typeof fetch
-  return fetchMock
-}
 
 const originalFetch = global.fetch
 
@@ -182,8 +177,7 @@ describe("TicTacToeClientFetch", () => {
 
     await client.getBoard()
 
-    const callHeaders = (fetchMock.mock.calls[0]?.[1] as RequestInit)
-      ?.headers as Record<string, string>
+    const callHeaders = fetchMock.mock.calls[0]?.[1]?.headers
     expect(callHeaders).not.toHaveProperty("Authorization")
     expect(callHeaders).not.toHaveProperty("api-key")
   })

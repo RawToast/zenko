@@ -240,15 +240,16 @@ test("text responses follow single-reference allOf aliases without adding null",
   expect(mod.Alias.safeParse("1").success).toBe(false)
 })
 
+const text = (schema: unknown) => ({
+  description: "Label",
+  content: { "text/plain": { schema } },
+})
+
 test("text references convert numeric siblings and keep string constraints", async () => {
   const spec = specFor("getLabel", {
     Label: { type: "string", pattern: "^1" },
     Alias: { ...ref("Label"), const: 12 },
     OpenCode: { type: "string", enum: ["1"] },
-  })
-  const text = (schema: unknown) => ({
-    description: "Label",
-    content: { "text/plain": { schema } },
   })
   spec.paths["/things"] = {
     get: {

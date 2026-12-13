@@ -42,17 +42,17 @@ export function collectReferencedSchemas(
     if (!rawOperation) continue
 
     // Request body schema
-    const content = rawOperation.requestBody?.content
+    const requestContent = rawOperation.requestBody?.content
     const requestBody =
-      content?.["application/json"]?.schema ??
-      content?.["multipart/form-data"]?.schema ??
-      content?.["application/x-www-form-urlencoded"]?.schema
+      requestContent?.["application/json"]?.schema ??
+      requestContent?.["multipart/form-data"]?.schema ??
+      requestContent?.["application/x-www-form-urlencoded"]?.schema
     for (const dep of getDependencies(requestBody)) referenced.add(dep)
 
     // Response schemas
     const responses = rawOperation.responses || {}
     for (const [, response] of Object.entries(responses)) {
-      const content = (response as any)?.content
+      const content = response?.content
       if (!content) continue
 
       const contentType = findContentType(content)

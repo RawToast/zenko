@@ -1,4 +1,5 @@
-import { describe, it, expect, afterEach, mock } from "bun:test"
+import { describe, it, expect, afterEach } from "bun:test"
+import { setupFetchMock } from "./fetch-mock"
 import { RecordsClientFetch } from "~/records-client-fetch"
 import {
   ListRecordsError,
@@ -241,9 +242,3 @@ describe("RecordsClientFetch", () => {
     })
   })
 })
-
-function setupFetchMock() {
-  const fetchMock = mock<typeof fetch>()
-  global.fetch = fetchMock as unknown as typeof fetch
-  return fetchMock
-}
