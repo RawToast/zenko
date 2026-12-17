@@ -77,5 +77,5 @@ export function generateZenkoImport(
 }
 
 function hasAnyErrors(errors: OperationErrorGroup): boolean {
-  return Boolean(errors && Object.keys(errors).length > 0)
+  return errors && Object.keys(errors).length > 0
 }

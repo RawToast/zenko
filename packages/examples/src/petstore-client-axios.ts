@@ -1,5 +1,5 @@
 import axios from "axios"
-import type { AxiosInstance, Method } from "axios"
+import type { AxiosRequestConfig, Method } from "axios"
 import { paths, Pet, Pets, Error as ErrorSchema } from "./schema/petstore.gen"
 
 type ZodSchema<T = any> = { parse: (json: unknown) => T }
@@ -16,13 +16,17 @@ type AxiosJsonResponse = {
   data: unknown
 }
 
+type AxiosRequester = {
+  request(config: AxiosRequestConfig): Promise<AxiosJsonResponse>
+}
+
 export class PetstoreClientAxios {
   private readonly baseUrl: string
-  private readonly requester: AxiosInstance
+  private readonly requester: AxiosRequester
 
   constructor(
     baseUrl: string = "http://petstore.swagger.io/v1",
-    requester: AxiosInstance = axios
+    requester: AxiosRequester = axios
   ) {
     this.baseUrl = baseUrl
     this.requester = requester
@@ -52,13 +56,13 @@ export class PetstoreClientAxios {
       ...options?.headers,
     }
 
-    const response = (await this.requester.request({
+    const response = await this.requester.request({
       url,
       method: options?.method,
       headers,
       data: options?.body,
       validateStatus: () => true,
-    })) as unknown as AxiosJsonResponse
+    })
 
     if (response.status >= 400) {
       const errorData = safeJsonData(response.data)

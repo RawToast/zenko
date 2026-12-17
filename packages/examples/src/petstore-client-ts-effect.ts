@@ -53,9 +53,7 @@ export class PetstoreClientTsEffect {
         ...options?.headers,
       }
 
-      const method = (options?.method ?? "GET")
-        .toString()
-        .toUpperCase() as HttpMethod
+      const method = options?.method ?? "GET"
       let httpRequest = HttpClientRequest.make(method)(url)
       httpRequest = HttpClientRequest.setHeaders(httpRequest, headers)
 
@@ -79,7 +77,9 @@ export class PetstoreClientTsEffect {
           )
         }
         const statusText =
-          (response as { statusText?: string }).statusText?.trim() ?? ""
+          "statusText" in response && typeof response.statusText === "string"
+            ? response.statusText.trim()
+            : ""
         const statusLabel =
           statusText.length > 0
             ? `${response.status} ${statusText}`

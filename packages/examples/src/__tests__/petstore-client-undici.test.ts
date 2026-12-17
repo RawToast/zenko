@@ -1,5 +1,8 @@
 import { describe, expect, it } from "bun:test"
-import { PetstoreClientUndici } from "~/petstore-client-undici"
+import {
+  PetstoreClientUndici,
+  type PetstoreRequest,
+} from "~/petstore-client-undici"
 
 describe("PetstoreClientUndici", () => {
   const origin = "https://api.test.com"
@@ -20,11 +23,7 @@ describe("PetstoreClientUndici", () => {
     expect(result).toEqual(mockPets)
     expect(tracker.calls[0]?.url).toBe(`${origin}/pets`)
     const headers = tracker.calls[0]?.options.headers
-    expect(
-      headers && typeof headers === "object" && !Array.isArray(headers)
-        ? (headers as Record<string, string>)["content-type"]
-        : undefined
-    ).toBe("application/json")
+    expect(headers?.["content-type"]).toBe("application/json")
   })
 
   it("listPets with limit parameter", async () => {
@@ -114,11 +113,9 @@ describe("PetstoreClientUndici", () => {
   })
 })
 
-type UndiciRequest = typeof import("undici").request
-
 type RequestCall = {
-  url: string | import("url").URL | import("url").UrlObject
-  options: NonNullable<Parameters<UndiciRequest>[1]> & { body?: string }
+  url: string
+  options: Parameters<PetstoreRequest>[1]
 }
 
 type MockResponse = {
@@ -131,12 +128,10 @@ type MockResponse = {
 
 function createRequestTracker(responder: (call: RequestCall) => MockResponse) {
   const calls: RequestCall[] = []
-  const stub = (async (url, options) => {
-    const normalizedOptions = {
-      ...options,
-    } as RequestCall["options"]
-    calls.push({ url, options: normalizedOptions })
-    const response = responder({ url, options: normalizedOptions })
+  const stub: PetstoreRequest = async (url, options) => {
+    const call = { url, options }
+    calls.push(call)
+    const response = responder(call)
 
     return {
       statusCode: response.statusCode,
@@ -151,7 +146,7 @@ function createRequestTracker(responder: (call: RequestCall) => MockResponse) {
       opaque: null,
       context: {},
     }
-  }) as UndiciRequest
+  }
 
   return { calls, stub }
 }
@@ -171,5 +166,5 @@ function createBody(body: unknown, jsonError?: Error, statusMessage?: string) {
       return statusMessage ?? ""
     },
     resume() {},
-  } as any
+  }
 }

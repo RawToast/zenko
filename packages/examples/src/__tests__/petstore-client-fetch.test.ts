@@ -1,4 +1,5 @@
-import { describe, it, expect, afterEach, mock } from "bun:test"
+import { describe, it, expect, afterEach } from "bun:test"
+import { setupFetchMock } from "./fetch-mock"
 import { PetstoreClientFetch } from "~/petstore-client-fetch"
 
 describe("PetstoreClientFetch", () => {
@@ -216,9 +217,3 @@ describe("PetstoreClientFetch", () => {
     })
   })
 })
-
-function setupFetchMock() {
-  const fetchMock = mock<typeof fetch>()
-  global.fetch = fetchMock as unknown as typeof fetch
-  return fetchMock
-}

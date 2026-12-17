@@ -7,29 +7,9 @@ import {
 import {
   buildOperationLookup,
   type OperationLookupSpec,
+  type OpenAPISchema,
 } from "./operation-lookup"
 import type { Operation } from "../types/operation"
-/**
- * Minimal OpenAPI types for the properties we access
- */
-type OpenAPIOperation = {
-  operationId?: string
-  requestBody?: {
-    content?: Record<string, { schema?: OpenAPISchema }>
-  }
-  responses?: Record<
-    string,
-    { content?: Record<string, { schema?: OpenAPISchema }> }
-  >
-}
-
-type OpenAPISchema = {
-  $ref?: string
-  allOf?: OpenAPISchema[]
-  oneOf?: OpenAPISchema[]
-  anyOf?: OpenAPISchema[]
-  [key: string]: any // Allow arbitrary properties
-}
 
 /**
  * Collects all inline request types that need to be generated.
@@ -45,10 +25,7 @@ export function collectInlineRequestTypes(
 ): Map<string, any> {
   const requestTypesToGenerate = new Map<string, any>()
 
-  const operationLookup = buildOperationLookup(spec) as Map<
-    string,
-    OpenAPIOperation
-  >
+  const operationLookup = buildOperationLookup(spec)
 
   for (const op of operations) {
     const operation = operationLookup.get(op.operationId)
@@ -116,10 +93,7 @@ export function collectInlineResponseTypes(
 ): Map<string, any> {
   const responseTypesToGenerate = new Map<string, any>()
 
-  const operationLookup = buildOperationLookup(spec) as Map<
-    string,
-    OpenAPIOperation
-  >
+  const operationLookup = buildOperationLookup(spec)
 
   for (const op of operations) {
     const operation = operationLookup.get(op.operationId)
@@ -127,8 +101,8 @@ export function collectInlineResponseTypes(
 
     const responses = operation.responses || {}
     for (const [statusCode, response] of Object.entries(responses)) {
-      if (/^2\d\d$/.test(statusCode) && (response as any).content) {
-        const content = (response as any).content
+      if (/^2\d\d$/.test(statusCode) && response.content) {
+        const content = response.content
         const contentType = findContentType(content)
         const rawSchema = content[contentType]?.schema
         const schema = normalizeResponseSchema(contentType, rawSchema, spec)

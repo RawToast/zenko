@@ -181,7 +181,7 @@ describe("parseOperations", () => {
 
   it("preserves success and error response status maps for tictactoe getSquare", () => {
     const yaml = fs.readFileSync(tictactoeYamlPath, "utf8")
-    const spec = parseYaml(yaml) as OpenAPISpec
+    const spec = parseYaml(yaml)
     const nameMap = new Map<string, string>()
     if (spec.components?.schemas) {
       for (const name of Object.keys(spec.components.schemas)) {

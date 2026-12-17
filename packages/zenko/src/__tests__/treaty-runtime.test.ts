@@ -11,7 +11,7 @@ type TreatyUnexpectedOther = Extract<
   { kind: "unexpectedError"; subtype: "other" }
 >
 
-const routes = {
+const defaultRoutes = {
   board: {
     get: {
       method: "get",
@@ -42,7 +42,7 @@ describe("createTreatyClient (route tree)", () => {
 
     const client = createTreatyClient({
       baseUrl: "https://api.test.com",
-      routes,
+      routes: defaultRoutes,
       fetch: fetchMock as unknown as typeof fetch,
     })
     const result = await client.board.get()
@@ -56,31 +56,34 @@ describe("createTreatyClient (route tree)", () => {
     expect(success.data).toEqual({ winner: "." })
   })
 
-  test("walks dynamic segments and sends raw string bodies", async () => {
-    const fetchMock = mock<typeof fetch>()
+  test.each(["1", 1])(
+    "walks dynamic segments with row %j and sends raw string bodies",
+    async (row) => {
+      const fetchMock = mock<typeof fetch>()
 
-    fetchMock.mockResolvedValue(
-      new Response(JSON.stringify({ ok: true }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
+      fetchMock.mockResolvedValue(
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      )
+
+      const client = createTreatyClient({
+        baseUrl: "https://api.test.com",
+        routes: defaultRoutes,
+        fetch: fetchMock as unknown as typeof fetch,
       })
-    )
+      await client.board({ row })({ column: "2" }).put("X")
 
-    const client = createTreatyClient({
-      baseUrl: "https://api.test.com",
-      routes,
-      fetch: fetchMock as unknown as typeof fetch,
-    })
-    await client.board({ row: "1" })({ column: "2" }).put("X")
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      "https://api.test.com/board/1/2",
-      expect.objectContaining({
-        method: "PUT",
-        body: "X",
-      })
-    )
-  })
+      expect(fetchMock).toHaveBeenCalledWith(
+        "https://api.test.com/board/1/2",
+        expect.objectContaining({
+          method: "PUT",
+          body: "X",
+        })
+      )
+    }
+  )
 
   test("returns unexpectedError other when route path resolution throws", async () => {
     const fetchMock = mock<typeof fetch>()
@@ -132,6 +135,38 @@ describe("createTreatyClient (operations + metadata)", () => {
       errorStatusKeys: { "404": "notFound", default: "defaultError" },
     },
   } as const
+
+  test("both clients retain authorization when an optional header is undefined", async () => {
+    const fetchMock = Object.assign(
+      mock<typeof fetch>().mockResolvedValue(
+        new Response(null, { status: 204 })
+      ),
+      { preconnect: mock<typeof fetch.preconnect>() }
+    )
+    const baseUrl = "https://api.test.com"
+    const routes = createTreatyClient({
+      baseUrl,
+      routes: defaultRoutes,
+      fetch: fetchMock,
+    })
+    const operations = createTreatyClient({
+      baseUrl,
+      operations: { showPetById },
+      operationMetadata,
+      options: { fetch: fetchMock },
+    })
+    const headers = { authorization: "Bearer t", "x-trace": undefined }
+    // @ts-expect-error JavaScript callers can pass undefined header values.
+    await routes.board.get({ headers })
+    // @ts-expect-error Exercise the same input through the operation client.
+    await operations.showPetById({ params: { petId: "42" }, headers })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    for (const [, init] of fetchMock.mock.calls) {
+      const sent = new Headers(init?.headers)
+      expect(sent.get("authorization")).toBe("Bearer t")
+      expect(sent.has("x-trace")).toBe(false)
+    }
+  })
 
   test("returns kind=success for 200 JSON", async () => {
     const fetchMock = mock<typeof fetch>()
@@ -688,7 +723,7 @@ describe("createTreatyClient (route tree) — proxy TypeErrors", () => {
   })
 
   test("throws when a dynamic slot is missing its child route", () => {
-    const routes = {
+    const dynamicRoutes = {
       hole: {
         ":row": undefined,
         get: {
@@ -699,7 +734,7 @@ describe("createTreatyClient (route tree) — proxy TypeErrors", () => {
     } as const
     const client = createTreatyClient({
       baseUrl: "https://api.test.com",
-      routes,
+      routes: dynamicRoutes,
     })
     const hole = client.hole as unknown as (
       arg: Record<string, string>
@@ -1137,7 +1172,7 @@ describe("unwrap", () => {
         error: {},
         response: {} as Response,
         headers: new Headers(),
-      } as TreatyResult)
+      })
     ).toThrow(/Treaty unwrap failed: kind=error; status=400/)
     expect(() =>
       unwrap({

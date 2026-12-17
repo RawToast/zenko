@@ -1,3 +1,4 @@
+import { isRecord } from "./is-record"
 import { extractRefName } from "./topological-sort"
 import type { OpenAPISpec } from "../zenko"
 
@@ -119,10 +120,11 @@ function textReference(schema: Record<string, unknown>) {
     !hasEnumOrConst(schema) &&
     Array.isArray(schema.allOf) &&
     schema.allOf.length === 1 &&
-    schema.allOf[0]?.$ref
+    isRecord(schema.allOf[0]) &&
+    schema.allOf[0].$ref
   ) {
     return {
-      schema: schema.allOf[0] as Record<string, unknown>,
+      schema: schema.allOf[0],
       nullable: schema.nullable === true,
     }
   }
@@ -169,8 +171,8 @@ export function normalizeResponseSchema(
       siblings.push(constraints)
     }
     const component = schemas[name]
-    if (!component || typeof component !== "object") return schema
-    target = component as Record<string, unknown>
+    if (!isRecord(component)) return schema
+    target = component
     reference = textReference(target)
   } while (reference)
 
@@ -240,7 +242,8 @@ export function inlineResponseRefs(spec: OpenAPISpec): OpenAPISpec {
     const seen = new Set<string>()
     let current = response
     for (;;) {
-      const ref = (current as { $ref?: unknown } | undefined)?.$ref
+      if (!isRecord(current)) return current
+      const ref = current.$ref
       if (typeof ref !== "string" || !ref.startsWith(RESPONSES_REF_PREFIX)) {
         return current
       }
@@ -252,15 +255,10 @@ export function inlineResponseRefs(spec: OpenAPISpec): OpenAPISpec {
   }
 
   const resolveOperation = (operation: unknown) => {
-    const responses = (operation as { responses?: unknown } | undefined)
-      ?.responses
-    if (!responses || typeof responses !== "object") return operation
+    if (!isRecord(operation) || !isRecord(operation.responses)) return operation
     return {
-      ...(operation as object),
-      responses: mapValues(
-        responses as Record<string, unknown>,
-        resolveResponse
-      ),
+      ...operation,
+      responses: mapValues(operation.responses, resolveResponse),
     }
   }
 

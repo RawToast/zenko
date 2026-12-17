@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, mock } from "bun:test"
-import { TreatySuccess } from "zenko/treaty"
+import { afterEach, describe, expect, it } from "bun:test"
+import { setupFetchMock } from "./fetch-mock"
 import { createClient } from "~/schema/train-travel.treaty.gen"
 
 describe("TrainTravel treaty client (fetch)", () => {
@@ -33,7 +33,7 @@ describe("TrainTravel treaty client (fetch)", () => {
     )
 
     const client = createClient(origin, {
-      fetch: fetchMock as unknown as typeof fetch,
+      fetch: fetchMock,
     })
     const result = await client.getStations()
 
@@ -43,10 +43,10 @@ describe("TrainTravel treaty client (fetch)", () => {
       expect.objectContaining({ method: "GET" })
     )
     expect(result.kind).toBe("success")
-    const success = result as TreatySuccess<number, typeof mockPayload>
-    expect(success.data).toBeDefined()
-    expect(success.data).toMatchObject(mockPayload)
-    expect(success.status).toBe(200)
+    if (result.kind !== "success") throw new Error("Expected success")
+    expect(result.data).toBeDefined()
+    expect(result.data).toMatchObject(mockPayload)
+    expect(result.status).toBe(200)
   })
 
   it("appends query params for GET via treaty options", async () => {
@@ -61,13 +61,14 @@ describe("TrainTravel treaty client (fetch)", () => {
     )
 
     const client = createClient(origin, {
-      fetch: fetchMock as unknown as typeof fetch,
+      fetch: fetchMock,
     })
     const result = await client.getStations({
       query: { limit: 10, page: 2, country: "DE" },
     })
 
-    const callUrl = fetchMock.mock.calls[0]?.[0] as string
+    const callUrl = fetchMock.mock.calls[0]?.[0]
+    if (typeof callUrl !== "string") throw new Error("Expected a URL string")
     expect(callUrl.startsWith(`${origin}/stations?`)).toBe(true)
     expect(callUrl).toContain("limit=10")
     expect(callUrl).toContain("page=2")
@@ -78,9 +79,9 @@ describe("TrainTravel treaty client (fetch)", () => {
     )
 
     expect(result.kind).toBe("success")
-    const success = result as TreatySuccess<number, typeof mockPayload>
-    expect(success.data).toEqual(mockPayload)
-    expect(success.status).toBe(200)
+    if (result.kind !== "success") throw new Error("Expected success")
+    expect(result.data).toEqual(mockPayload)
+    expect(result.status).toBe(200)
   })
 
   it("returns an error envelope for non-OK responses", async () => {
@@ -95,7 +96,7 @@ describe("TrainTravel treaty client (fetch)", () => {
     )
 
     const client = createClient(origin, {
-      fetch: fetchMock as unknown as typeof fetch,
+      fetch: fetchMock,
     })
     const result = await client.getStations()
 
@@ -107,9 +108,3 @@ describe("TrainTravel treaty client (fetch)", () => {
     expect(result.status).toBe(429)
   })
 })
-
-function setupFetchMock() {
-  const fetchMock = mock<typeof fetch>()
-  global.fetch = fetchMock as unknown as typeof fetch
-  return fetchMock
-}

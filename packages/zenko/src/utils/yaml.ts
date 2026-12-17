@@ -1,4 +1,6 @@
 import * as fs from "fs"
+
+import { readSpecObject } from "./read-spec-object"
 import type { OpenAPISpec } from "../zenko"
 
 /**
@@ -7,7 +9,7 @@ import type { OpenAPISpec } from "../zenko"
  * @returns The OpenAPI specification
  */
 export function parseYaml(content: string): OpenAPISpec {
-  return Bun.YAML.parse(content) as OpenAPISpec
+  return readSpecObject(Bun.YAML.parse(content))
 }
 
 /**
