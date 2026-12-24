@@ -425,6 +425,34 @@ describe("createTreatyClient (operations) — branch coverage", () => {
     expect(jsonHeaders?.get("content-type")).toBe("application/json")
   })
 
+  test("returns unexpectedError when the operation response schema is not a parser", async () => {
+    const fetchMock = mock<typeof fetch>()
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ id: 1 }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    )
+    const broken = {
+      method: "get" as const,
+      path: () => "/broken",
+      response: { notZod: true },
+    } as const
+    const client = createTreatyClient({
+      baseUrl: "https://api.test.com",
+      operations: { broken },
+      operationMetadata: {
+        broken: { method: "get", path: "/broken" },
+      },
+      options: { fetch: fetchMock as unknown as typeof fetch },
+    })
+    const result = await client.broken()
+    expect(result).toMatchObject({
+      kind: "unexpectedError",
+      subtype: "other",
+    })
+  })
+
   test("returns success with undefined data when the operation has no response schema", async () => {
     const fetchMock = mock<typeof fetch>()
     fetchMock.mockResolvedValue(

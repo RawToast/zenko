@@ -1,3 +1,4 @@
+import { isRecord } from "../utils/is-record"
 import { isOperation, type OpenAPIOperation } from "../utils/operation-lookup"
 import { GeneratedNames } from "../utils/generated-names"
 import { extractRefName } from "../utils/topological-sort"
@@ -44,6 +45,7 @@ export function parseOperations(
 
   if (spec.paths) {
     for (const [path, pathItem] of Object.entries(spec.paths)) {
+      if (path.startsWith("x-") || !isRecord(pathItem)) continue
       for (const [method, operation] of Object.entries(pathItem)) {
         const normalizedMethod = method.toLowerCase()
         if (!isRequestMethod(normalizedMethod)) continue
@@ -99,6 +101,7 @@ export function parseOperations(
 
   if (spec.webhooks) {
     for (const [webhookName, webhookItem] of Object.entries(spec.webhooks)) {
+      if (webhookName.startsWith("x-") || !isRecord(webhookItem)) continue
       for (const [method, operation] of Object.entries(webhookItem)) {
         const normalizedMethod = method.toLowerCase()
         if (!isRequestMethod(normalizedMethod)) continue

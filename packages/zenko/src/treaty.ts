@@ -254,13 +254,20 @@ function parseSuccessResponse(
   rawBody: string
 ): TreatyResult {
   const schema = op.response
-  if (!isParser(schema)) {
+  if (schema === undefined) {
     return {
       kind: "success",
       status,
       data: undefined as unknown,
       response,
       headers: response.headers,
+    }
+  }
+  if (!isParser(schema)) {
+    return {
+      kind: "unexpectedError",
+      subtype: "other",
+      error: new Error("Operation response schema is not a Zod parser"),
     }
   }
 

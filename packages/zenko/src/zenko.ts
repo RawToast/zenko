@@ -533,7 +533,9 @@ export function generateWithMetadata(
     for (const [name, scheme] of Object.entries(
       spec.components.securitySchemes
     )) {
-      if (!isRecord(scheme)) continue
+      if (!isRecord(scheme)) {
+        throw new Error(`Invalid security scheme "${name}": expected an object`)
+      }
       const s = scheme
       output.push(`  ${formatPropertyName(name)}: {`)
       output.push(`    type: ${JSON.stringify(s.type)},`)

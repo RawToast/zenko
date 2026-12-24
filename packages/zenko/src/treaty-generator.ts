@@ -16,7 +16,17 @@ export function generateTreatyModuleFromMetadata(
   if (!tree.ok) {
     throw tree.error
   }
-  const exportNames = Object.keys(metadata).toSorted()
+  const exportNames = Object.keys(metadata).reduce<string[]>((sorted, key) => {
+    let insertAt = 0
+    while (
+      insertAt < sorted.length &&
+      sorted[insertAt]!.localeCompare(key) < 0
+    ) {
+      insertAt++
+    }
+    sorted.splice(insertAt, 0, key)
+    return sorted
+  }, [])
   const routeBody = emitTreatyRouteTree(tree.value)
 
   const metaLiteral = JSON.stringify(metadata)
