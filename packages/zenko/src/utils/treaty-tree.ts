@@ -35,7 +35,7 @@ export function pathTemplateToSegments(path: string): string[] {
 /**
  * Nested record: static segments and `:param` keys; leaves are operation export names per HTTP method.
  */
-export type TreatyRouteTree = Record<string, unknown>
+export type TreatyRouteTree = { [segment: string]: string | TreatyRouteTree }
 
 export type Result<T, E = Error> =
   | { ok: true; value: T }
@@ -81,28 +81,16 @@ export function insertOperation(
   operationExport: string
 ): Result<void> {
   if (segments.length === 0) {
-    const existing = tree
-    const bucket: Record<string, unknown> =
-      existing !== undefined &&
-      typeof existing === "object" &&
-      existing !== null &&
-      !Array.isArray(existing)
-        ? { ...(existing as Record<string, unknown>) }
-        : {}
-    if (bucket[method] !== undefined) {
-      const duplicateMessage =
-        `Duplicate ${method} on root ` + `for ${operationExport} vs `
-      const existingOperation = JSON.stringify(bucket[method])
+    if (tree[method] !== undefined) {
+      const duplicateMessage = `Duplicate ${method} on root for ${operationExport} vs `
+      const existingOperation = JSON.stringify(tree[method])
       return {
         ok: false,
         error: new Error(duplicateMessage + existingOperation),
       }
     }
-    bucket[method] = operationExport
-    for (const key of Object.keys(tree)) {
-      delete (tree as Record<string, unknown>)[key]
-    }
-    Object.assign(tree, bucket)
+    tree[method] = operationExport
+
     return { ok: true, value: undefined }
   }
 
@@ -113,16 +101,15 @@ export function insertOperation(
 
     if (isLast) {
       const existing = cursor[segment]
-      const bucket: Record<string, unknown> =
+      const bucket: TreatyRouteTree =
         existing !== undefined &&
         typeof existing === "object" &&
         existing !== null &&
         !Array.isArray(existing)
-          ? { ...(existing as Record<string, unknown>) }
+          ? { ...existing }
           : {}
       if (bucket[method] !== undefined) {
-        const duplicateMessage =
-          `Duplicate ${method} on ${segment} ` + `for ${operationExport} vs `
+        const duplicateMessage = `Duplicate ${method} on ${segment} for ${operationExport} vs `
         const existingOperation = JSON.stringify(bucket[method])
         return {
           ok: false,
@@ -154,9 +141,12 @@ export function insertOperation(
         next === null ||
         Array.isArray(next)
       ) {
-        cursor[segment] = {}
+        const branch: TreatyRouteTree = {}
+        cursor[segment] = branch
+        cursor = branch
+      } else {
+        cursor = next
       }
-      cursor = cursor[segment] as TreatyRouteTree
     }
   }
 
@@ -179,7 +169,7 @@ function emitTree(node: TreatyRouteTree, depth: number): string {
       lines.push(`${pad}${prop}: ${val},`)
     } else if (val && typeof val === "object" && !Array.isArray(val)) {
       lines.push(`${pad}${prop}: {`)
-      lines.push(emitTree(val as TreatyRouteTree, depth + 1))
+      lines.push(emitTree(val, depth + 1))
       lines.push(`${pad}},`)
     }
   }

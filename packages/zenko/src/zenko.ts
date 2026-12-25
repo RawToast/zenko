@@ -1,3 +1,4 @@
+import { isRecord } from "./utils/is-record"
 import { GeneratedNames } from "./utils/generated-names"
 import { extractRefName, topologicalSort } from "./utils/topological-sort"
 import {
@@ -532,7 +533,10 @@ export function generateWithMetadata(
     for (const [name, scheme] of Object.entries(
       spec.components.securitySchemes
     )) {
-      const s = scheme as Record<string, unknown>
+      if (!isRecord(scheme)) {
+        throw new Error(`Invalid security scheme "${name}": expected an object`)
+      }
+      const s = scheme
       output.push(`  ${formatPropertyName(name)}: {`)
       output.push(`    type: ${JSON.stringify(s.type)},`)
 
@@ -692,7 +696,7 @@ function appendErrorGroup(
  * @returns `true` if at least one bucket has one or more entries, `false` otherwise.
  */
 function hasAnyErrors(group: OperationErrorGroup): boolean {
-  return Boolean(group && Object.keys(group).length > 0)
+  return group && Object.keys(group).length > 0
 }
 
 /**

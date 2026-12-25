@@ -156,7 +156,7 @@ describe("oneOf with Discriminator", () => {
   })
 
   test("falls back to union when discriminator values are missing", () => {
-    const specYaml = {
+    const fallbackSpec = {
       openapi: "3.0.0",
       info: {
         title: "Discriminator Fallback Test",
@@ -194,7 +194,7 @@ describe("oneOf with Discriminator", () => {
         },
       },
     } as OpenAPISpec
-    const fallbackResult = generate(specYaml)
+    const fallbackResult = generate(fallbackSpec)
 
     expect(fallbackResult).toContain("z.union([")
     expect(fallbackResult).not.toContain("z.discriminatedUnion(")

@@ -80,7 +80,9 @@ export class TicTacToeClientFetch {
   private async request<T>(
     path: string,
     responseSchema: ZodSchema<T>,
-    options?: RequestInit
+    options?: Omit<RequestInit, "headers"> & {
+      headers?: Record<string, string>
+    }
   ): Promise<T> {
     const url = `${this.baseUrl}${path}`
     const { headers: userHeaders, ...restOptions } = options || {}
@@ -89,7 +91,7 @@ export class TicTacToeClientFetch {
       headers: {
         "Content-Type": "application/json",
         ...this.getAuthHeaders(),
-        ...(userHeaders as Record<string, string>),
+        ...userHeaders,
       },
     })
 

@@ -4,7 +4,7 @@ import * as path from "path"
 import { pathToFileURL } from "url"
 import { nullableAllOfErrorsYamlPath } from "@zenko/specs"
 import { parseYaml } from "../utils/yaml"
-import { generate, type OpenAPISpec } from "../zenko"
+import { generate } from "../zenko"
 
 type RuntimeSchema = {
   safeParse: (value: unknown) => { success: boolean }
@@ -25,28 +25,26 @@ function expectSchemaToReject(schema: RuntimeSchema, value: unknown): void {
   expect(schema.safeParse(value).success).toBe(false)
 }
 
+const loadSpec = () => {
+  const specContent = fs.readFileSync(nullableAllOfErrorsYamlPath, "utf8")
+  return parseYaml(specContent)
+}
+
+const importGeneratedSchemas = async (): Promise<GeneratedSchemas> => {
+  const tempDir = fs.mkdtempSync(
+    path.join(process.cwd(), ".zenko-nullable-allof-")
+  )
+  const generatedPath = path.join(tempDir, "nullable-allof-errors.gen.ts")
+  fs.writeFileSync(generatedPath, generate(loadSpec()))
+
+  try {
+    return (await import(pathToFileURL(generatedPath).href)) as GeneratedSchemas
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true })
+  }
+}
+
 describe("Nullable Types and AllOf Error Schemas", () => {
-  const loadSpec = () => {
-    const specContent = fs.readFileSync(nullableAllOfErrorsYamlPath, "utf8")
-    return parseYaml(specContent) as OpenAPISpec
-  }
-
-  const importGeneratedSchemas = async (): Promise<GeneratedSchemas> => {
-    const tempDir = fs.mkdtempSync(
-      path.join(process.cwd(), ".zenko-nullable-allof-")
-    )
-    const generatedPath = path.join(tempDir, "nullable-allof-errors.gen.ts")
-    fs.writeFileSync(generatedPath, generate(loadSpec()))
-
-    try {
-      return (await import(
-        pathToFileURL(generatedPath).href
-      )) as GeneratedSchemas
-    } finally {
-      fs.rmSync(tempDir, { recursive: true, force: true })
-    }
-  }
-
   test("generates complete TypeScript output", () => {
     const result = generate(loadSpec())
     expect(result).toMatchSnapshot("nullable-allof-errors-complete-output")
@@ -98,7 +96,7 @@ components:
         - type: string
         - type: "null"
 `
-      const result = generate(parseYaml(specContent) as OpenAPISpec)
+      const result = generate(parseYaml(specContent))
 
       expect(result).toContain(
         "export const NullableNotes = z.union([z.string(), z.null()]);"

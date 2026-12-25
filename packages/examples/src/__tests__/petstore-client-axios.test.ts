@@ -1,3 +1,4 @@
+import type { AxiosRequestConfig } from "axios"
 import { describe, expect, it } from "bun:test"
 import { PetstoreClientAxios } from "~/petstore-client-axios"
 
@@ -123,10 +124,8 @@ describe("PetstoreClientAxios", () => {
   })
 })
 
-type AxiosLike = { request: (config: Record<string, any>) => Promise<any> }
-
 type RequestCall = {
-  config: Record<string, any>
+  config: AxiosRequestConfig
 }
 
 type MockResponse = {
@@ -138,12 +137,12 @@ type MockResponse = {
 function createAxiosTracker(responder: (call: RequestCall) => MockResponse) {
   const calls: RequestCall[] = []
 
-  const stub: AxiosLike = {
-    request: async (config) => {
+  const stub = {
+    request: async (config: AxiosRequestConfig) => {
       calls.push({ config })
       return responder({ config })
     },
   }
 
-  return { calls, stub: stub as any }
+  return { calls, stub }
 }

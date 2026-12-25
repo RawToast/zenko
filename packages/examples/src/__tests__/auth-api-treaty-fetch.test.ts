@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, mock } from "bun:test"
-import type { TreatyErrorResult, TreatySuccess } from "zenko/treaty"
+import { afterEach, describe, expect, it } from "bun:test"
+import { setupFetchMock } from "./fetch-mock"
 import { createClient } from "~/schema/auth-api.treaty.gen"
 
 describe("Auth API treaty client (fetch)", () => {
@@ -26,7 +26,7 @@ describe("Auth API treaty client (fetch)", () => {
     )
 
     const client = createClient(origin, {
-      fetch: fetchMock as unknown as typeof fetch,
+      fetch: fetchMock,
     })
     const body = {
       email: "a@b.com",
@@ -44,9 +44,9 @@ describe("Auth API treaty client (fetch)", () => {
       })
     )
     expect(result.kind).toBe("success")
-    const success = result as TreatySuccess<number, typeof mockPayload>
-    expect(success.data).toEqual(mockPayload)
-    expect(success.status).toBe(200)
+    if (result.kind !== "success") throw new Error("Expected success")
+    expect(result.data).toEqual(mockPayload)
+    expect(result.status).toBe(200)
   })
 
   it("sends FormData for multipart feedback without forcing JSON content-type", async () => {
@@ -68,7 +68,7 @@ describe("Auth API treaty client (fetch)", () => {
     form.set("message", "Something is wrong here ok")
 
     const client = createClient(origin, {
-      fetch: fetchMock as unknown as typeof fetch,
+      fetch: fetchMock,
     })
     const result = await client.submitFeedback({ body: form })
 
@@ -80,12 +80,12 @@ describe("Auth API treaty client (fetch)", () => {
       })
     )
     const call = fetchMock.mock.calls[0]
-    const init = call?.[1] as RequestInit & { headers?: Headers }
-    expect(init.headers).toBeUndefined()
+    const init = call?.[1]
+    expect(init?.headers).toBeUndefined()
     expect(result.kind).toBe("success")
-    const success = result as TreatySuccess<number, typeof mockPayload>
-    expect(success.data).toEqual(mockPayload)
-    expect(success.status).toBe(201)
+    if (result.kind !== "success") throw new Error("Expected success")
+    expect(result.data).toEqual(mockPayload)
+    expect(result.status).toBe(201)
   })
 
   it("patches profile and returns updated user", async () => {
@@ -104,7 +104,7 @@ describe("Auth API treaty client (fetch)", () => {
     )
 
     const client = createClient(origin, {
-      fetch: fetchMock as unknown as typeof fetch,
+      fetch: fetchMock,
     })
     const result = await client.updateProfile({ body: { displayName: "New" } })
 
@@ -116,9 +116,9 @@ describe("Auth API treaty client (fetch)", () => {
       })
     )
     expect(result.kind).toBe("success")
-    const success = result as TreatySuccess<number, typeof mockPayload>
-    expect(success.data).toEqual(mockPayload)
-    expect(success.status).toBe(200)
+    if (result.kind !== "success") throw new Error("Expected success")
+    expect(result.data).toEqual(mockPayload)
+    expect(result.status).toBe(200)
   })
 
   it("returns error branch for non-OK login", async () => {
@@ -133,7 +133,7 @@ describe("Auth API treaty client (fetch)", () => {
     )
 
     const client = createClient(origin, {
-      fetch: fetchMock as unknown as typeof fetch,
+      fetch: fetchMock,
     })
     const result = await client.loginUser({
       body: {
@@ -143,14 +143,8 @@ describe("Auth API treaty client (fetch)", () => {
     })
 
     expect(result.kind).toBe("error")
-    const error = result as TreatyErrorResult<number, typeof errorBody>
-    expect(error.error).toEqual(errorBody)
-    expect(error.status).toBe(401)
+    if (result.kind !== "error") throw new Error("Expected error")
+    expect(result.error).toEqual(errorBody)
+    expect(result.status).toBe(401)
   })
 })
-
-function setupFetchMock() {
-  const fetchMock = mock<typeof fetch>()
-  global.fetch = fetchMock as unknown as typeof fetch
-  return fetchMock
-}

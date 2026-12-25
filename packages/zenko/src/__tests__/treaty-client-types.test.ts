@@ -6,11 +6,8 @@ import type { TreatyResultFor } from "../treaty-infer"
 import type { TreatyResult } from "../treaty-types"
 import type { OperationDefinition, OperationErrors } from "../types"
 
-/** Compile-time equality check (fails `check-types` when types diverge). */
-type ExpectEqual<A, B> =
-  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
-    ? true
-    : false
+const fetchMock = async () =>
+  new Response(null, { status: 204, statusText: "No Content" })
 
 describe("TreatyClient type inference", () => {
   test("nested static segment + GET infers success data from Zod response", () => {
@@ -25,8 +22,7 @@ describe("TreatyClient type inference", () => {
       undefined,
       typeof Resp,
       undefined,
-      OperationErrors,
-      undefined
+      OperationErrors
     >
 
     const listItems: ListOp = {
@@ -51,8 +47,7 @@ describe("TreatyClient type inference", () => {
     type GetRet = Awaited<ReturnType<typeof client.catalog.items.get>>
     type Ok = Extract<GetRet, { kind: "success" }>
     type Data = Ok["data"]
-    const _equal: ExpectEqual<Data, z.infer<typeof Resp>> = true
-    expect(_equal).toBe(true)
+    expectTypeOf<Data>().toEqualTypeOf<z.infer<typeof Resp>>()
   })
 
   test("dynamic :row / :column + GET and PUT (tictactoe-shaped routes)", () => {
@@ -77,8 +72,7 @@ describe("TreatyClient type inference", () => {
       undefined,
       typeof status,
       undefined,
-      OperationErrors,
-      undefined
+      OperationErrors
     >
     type GetSquareOp = OperationDefinition<
       "get",
@@ -86,8 +80,7 @@ describe("TreatyClient type inference", () => {
       undefined,
       typeof mark,
       undefined,
-      OperationErrors<{ badRequest: typeof errorMessage }>,
-      undefined
+      OperationErrors<{ badRequest: typeof errorMessage }>
     >
     type PutSquareOp = OperationDefinition<
       "put",
@@ -95,8 +88,7 @@ describe("TreatyClient type inference", () => {
       typeof mark,
       typeof status,
       undefined,
-      OperationErrors<{ badRequest: typeof errorMessage }>,
-      undefined
+      OperationErrors<{ badRequest: typeof errorMessage }>
     >
 
     const getBoard: GetBoardOp = {
@@ -139,15 +131,13 @@ describe("TreatyClient type inference", () => {
 
     type BoardGet = Awaited<ReturnType<typeof client.board.get>>
     type BoardData = Extract<BoardGet, { kind: "success" }>["data"]
-    const _boardData: ExpectEqual<BoardData, z.infer<typeof status>> = true
-    expect(_boardData).toBe(true)
+    expectTypeOf<BoardData>().toEqualTypeOf<z.infer<typeof status>>()
 
     const cell = client.board({ row: "1" })({ column: "2" })
     type PutRet = Awaited<ReturnType<typeof cell.put>>
     type PutOk = Extract<PutRet, { kind: "success" }>
     type PutData = PutOk["data"]
-    const _putData: ExpectEqual<PutData, z.infer<typeof status>> = true
-    expect(_putData).toBe(true)
+    expectTypeOf<PutData>().toEqualTypeOf<z.infer<typeof status>>()
   })
 
   test("non-Zod leaves allow unknown body on mutating methods", async () => {
@@ -160,16 +150,13 @@ describe("TreatyClient type inference", () => {
       },
     } as const
 
-    const fetchMock = async () =>
-      new Response(null, { status: 204, statusText: "No Content" })
-
     const client = createTreatyClient({
       baseUrl: "https://api.test.com",
       routes,
       fetch: fetchMock as unknown as typeof fetch,
     })
 
-    const p: Promise<TreatyResult<unknown>> = client.board.put("payload")
+    const p: Promise<TreatyResult> = client.board.put("payload")
     expect(p).toBeInstanceOf(Promise)
     await p
   })
@@ -199,8 +186,7 @@ describe("TreatyClient type inference", () => {
         badRequest: undefined
         notFound: typeof ApiError
         defaultError: typeof ApiError
-      }>,
-      undefined
+      }>
     >
 
     const showPetById: ShowPetByIdOp = {

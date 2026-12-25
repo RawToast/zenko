@@ -9,7 +9,7 @@ describe("Additional Properties", () => {
 
   beforeAll(() => {
     const specContent = fs.readFileSync(additionalPropertiesYamlPath, "utf8")
-    specYaml = parseYaml(specContent) as OpenAPISpec
+    specYaml = parseYaml(specContent)
   })
 
   test("generates complete TypeScript output", () => {

@@ -1,10 +1,23 @@
+import { isRecord } from "./is-record"
 import type { OpenAPISpec } from "../zenko"
 
-type OpenAPIOperation = {
-  operationId?: string
-  requestBody?: { content?: Record<string, { schema?: any }> }
-  responses?: Record<string, { content?: Record<string, { schema?: any }> }>
-  parameters?: any[]
+export type OpenAPISchema = {
+  $ref?: string
+  allOf?: OpenAPISchema[]
+  oneOf?: OpenAPISchema[]
+  anyOf?: OpenAPISchema[]
+  [key: string]: unknown
+}
+
+export type OpenAPIOperation = {
+  security?: Record<string, string[]>[]
+  operationId: string
+  requestBody?: { content?: Record<string, { schema?: OpenAPISchema }> }
+  responses?: Record<
+    string,
+    { content?: Record<string, { schema?: OpenAPISchema }> }
+  >
+  parameters?: unknown[]
 }
 
 export type OperationLookupSpec = {
@@ -12,6 +25,14 @@ export type OperationLookupSpec = {
   components?: OpenAPISpec["components"]
   paths?: OpenAPISpec["paths"]
   webhooks?: OpenAPISpec["webhooks"]
+}
+
+export function isOperation(value: unknown): value is OpenAPIOperation {
+  return (
+    isRecord(value) &&
+    typeof value.operationId === "string" &&
+    value.operationId.length > 0
+  )
 }
 
 type OperationLookup = Map<string, OpenAPIOperation>
@@ -23,15 +44,13 @@ export function buildOperationLookup(
 
   for (const [, pathItem] of Object.entries(spec.paths || {})) {
     for (const [, operation] of Object.entries(pathItem)) {
-      const op = operation as OpenAPIOperation
-      if (op.operationId) lookup.set(op.operationId, op)
+      if (isOperation(operation)) lookup.set(operation.operationId, operation)
     }
   }
 
   for (const [, pathItem] of Object.entries(spec.webhooks || {})) {
     for (const [, operation] of Object.entries(pathItem)) {
-      const op = operation as OpenAPIOperation
-      if (op.operationId) lookup.set(op.operationId, op)
+      if (isOperation(operation)) lookup.set(operation.operationId, operation)
     }
   }
 

@@ -10,7 +10,7 @@ describe("Non-JSON Responses", () => {
 
   beforeAll(() => {
     const specContent = fs.readFileSync(nonJsonResponsesYamlPath, "utf8")
-    specYaml = parseYaml(specContent) as OpenAPISpec
+    specYaml = parseYaml(specContent)
     result = generate(specYaml)
   })
 

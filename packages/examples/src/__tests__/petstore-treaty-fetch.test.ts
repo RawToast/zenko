@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, mock } from "bun:test"
+import { afterEach, describe, expect, it } from "bun:test"
+import { setupFetchMock } from "./fetch-mock"
 import { createClient } from "~/schema/petstore.treaty.gen"
 
 describe("Petstore treaty client (fetch)", () => {
@@ -21,7 +22,7 @@ describe("Petstore treaty client (fetch)", () => {
     )
 
     const client = createClient(origin, {
-      fetch: fetchMock as unknown as typeof fetch,
+      fetch: fetchMock,
     })
     const result = await client.listPets()
 
@@ -48,7 +49,7 @@ describe("Petstore treaty client (fetch)", () => {
     )
 
     const client = createClient(origin, {
-      fetch: fetchMock as unknown as typeof fetch,
+      fetch: fetchMock,
     })
 
     const result = await client.listPets({ query: { limit: 10 } })
@@ -75,7 +76,7 @@ describe("Petstore treaty client (fetch)", () => {
     )
 
     const client = createClient(origin, {
-      fetch: fetchMock as unknown as typeof fetch,
+      fetch: fetchMock,
     })
     const result = await client.createPets({ body: payload })
 
@@ -104,7 +105,7 @@ describe("Petstore treaty client (fetch)", () => {
     )
 
     const client = createClient(origin, {
-      fetch: fetchMock as unknown as typeof fetch,
+      fetch: fetchMock,
     })
     const result = await client.showPetById({ params: { petId: "42" } })
 
@@ -130,7 +131,7 @@ describe("Petstore treaty client (fetch)", () => {
     )
 
     const client = createClient(origin, {
-      fetch: fetchMock as unknown as typeof fetch,
+      fetch: fetchMock,
     })
     const result = await client.showPetById({ params: { petId: "missing" } })
 
@@ -155,7 +156,7 @@ describe("Petstore treaty client (fetch)", () => {
     )
 
     const client = createClient(origin, {
-      fetch: fetchMock as unknown as typeof fetch,
+      fetch: fetchMock,
     })
     await client.createPets({
       body: payload,
@@ -173,7 +174,7 @@ describe("Petstore treaty client (fetch)", () => {
       })
     )
     const call = fetchMock.mock.calls[0]
-    const headers = call?.[1]?.headers as Headers
+    const headers = new Headers(call?.[1]?.headers)
     expect(headers?.get("authorization")).toBe("Bearer test")
   })
 
@@ -187,7 +188,7 @@ describe("Petstore treaty client (fetch)", () => {
       })
     )
     const client = createClient(origin, {
-      fetch: fetchMock as unknown as typeof fetch,
+      fetch: fetchMock,
     })
     const result = await client.$routes.pets({ petId: "1" }).get()
     expect(result.kind).toBe("success")
@@ -197,14 +198,6 @@ describe("Petstore treaty client (fetch)", () => {
   })
 })
 
-function setupFetchMock() {
-  const fetchMock = mock<typeof fetch>()
-  global.fetch = fetchMock as unknown as typeof fetch
-  return fetchMock
-}
-
 // Instantiate `_client` only for compile-time type checks of the generated
 // `createClient` surface; unused at runtime.
-const _client = createClient("http://petstore.swagger.io/v1", {
-  fetch: mock<typeof fetch>() as unknown as typeof fetch,
-})
+const _client = createClient("http://petstore.swagger.io/v1")

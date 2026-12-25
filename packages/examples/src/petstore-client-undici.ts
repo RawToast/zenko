@@ -13,15 +13,23 @@ type JsonRequestOptions = Omit<
   dispatcher?: Dispatcher
 }
 
+export type PetstoreRequest = (
+  url: string,
+  options: Omit<JsonRequestOptions, "body"> & { body?: string }
+) => Promise<{
+  statusCode: number
+  body: { json(): Promise<unknown>; resume(): void }
+}>
+
 export class PetstoreClientUndici {
   private readonly baseUrl: string
   private readonly dispatcher?: Dispatcher
-  private readonly requester: typeof request
+  private readonly requester: PetstoreRequest
 
   constructor(
     baseUrl: string = "http://petstore.swagger.io/v1",
     dispatcher?: Dispatcher,
-    requester: typeof request = request
+    requester: PetstoreRequest = request
   ) {
     this.baseUrl = baseUrl
     this.dispatcher = dispatcher

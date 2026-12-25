@@ -14,9 +14,7 @@ type GeneratedModule = Record<string, unknown> & {
   operationMetadata: Record<string, { errorResponses?: Record<string, string> }>
 }
 
-const spec = parseYaml(
-  fs.readFileSync(trainTravelYamlPath, "utf8")
-) as OpenAPISpec
+const spec = parseYaml(fs.readFileSync(trainTravelYamlPath, "utf8"))
 
 const tempDir = fs.mkdtempSync(path.join(import.meta.dir, ".generated-"))
 

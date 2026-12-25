@@ -1132,6 +1132,10 @@ function extractClosedPrimitiveLiterals(
   return undefined
 }
 
+function emptyBranchSignature(): BranchSignature {
+  return { types: undefined, requiredLiterals: new Map() }
+}
+
 function getBranchSignature(
   schema: any,
   buildAcceptsNull: NullAcceptance,
@@ -1141,24 +1145,20 @@ function getBranchSignature(
   inheritedRequired?: Set<string>,
   visited = new Set<string>()
 ): BranchSignature {
-  const empty = (): BranchSignature => ({
-    types: undefined,
-    requiredLiterals: new Map(),
-  })
-  if (!isJsonObject(schema)) return empty()
+  if (!isJsonObject(schema)) return emptyBranchSignature()
 
   if (typeof schema.$ref === "string") {
     const refName = extractRefName(schema.$ref)
-    if (visited.has(refName)) return empty()
+    if (visited.has(refName)) return emptyBranchSignature()
     const target = schemaRegistry?.[refName]
-    if (!target) return empty()
+    if (!target) return emptyBranchSignature()
     const resolvedName = nameMap?.get(refName) ?? refName
     const nextVisited = new Set(visited)
     nextVisited.add(refName)
     if (opensEnum(resolvedName, target, options)) {
       const types = new Set<JsonKind>(["string"])
-      if (Array.isArray((target as any).enum)) {
-        for (const v of (target as any).enum) types.add(jsValueJsonKind(v))
+      if (isJsonObject(target) && Array.isArray(target.enum)) {
+        for (const v of target.enum) types.add(jsValueJsonKind(v))
       }
       if (buildAcceptsNull !== false || isNullableSchema(target)) {
         types.add("null")
@@ -1214,7 +1214,7 @@ function getBranchSignature(
     for (const part of parts) {
       const sig = getBranchSignature(
         part,
-        part.$ref ? undefined : isNullableSchema(part) ? true : false,
+        part.$ref ? undefined : isNullableSchema(part),
         options,
         schemaRegistry,
         nameMap,
@@ -1300,7 +1300,7 @@ function getBranchSignature(
       ) {
         types.add(t)
       } else {
-        return empty()
+        return emptyBranchSignature()
       }
     }
     return { types: withNull(types), requiredLiterals: new Map() }
@@ -1308,7 +1308,7 @@ function getBranchSignature(
   switch (schema.type) {
     case "string":
       return schema.format === "binary"
-        ? empty()
+        ? emptyBranchSignature()
         : { types: withNull(new Set(["string"])), requiredLiterals: new Map() }
     case "number":
     case "integer":
@@ -1329,7 +1329,7 @@ function getBranchSignature(
     case "null":
       return { types: new Set(["null"]), requiredLiterals: new Map() }
     default:
-      return empty()
+      return emptyBranchSignature()
   }
 }
 
@@ -1980,19 +1980,16 @@ function extractDiscriminatorValuesFromSchema(
     values.push(...referenced)
   }
   const propSchema = schema.properties?.[discriminator]
-  if (propSchema) {
-    const propConst = (propSchema as { const?: unknown }).const
+  if (isJsonObject(propSchema)) {
+    const propConst = propSchema.const
     if (propConst !== undefined && isPrimitiveConstValue(propConst)) {
       values.push(propConst)
     } else if (
-      Array.isArray((propSchema as { enum?: unknown[] }).enum) &&
-      (propSchema as { enum?: unknown[] }).enum?.length === 1 &&
-      isPrimitiveConstValue((propSchema as { enum?: unknown[] }).enum?.[0])
+      Array.isArray(propSchema.enum) &&
+      propSchema.enum.length === 1 &&
+      isPrimitiveConstValue(propSchema.enum[0])
     ) {
-      values.push(
-        (propSchema as { enum?: DiscriminatorValue[] })
-          .enum?.[0] as DiscriminatorValue
-      )
+      values.push(propSchema.enum[0])
     }
   }
 
@@ -2487,18 +2484,16 @@ function getDiscriminatorRequiredProperties(
 
   const requiredProperties = new Set<string>()
   for (const schema of Object.values(schemaRegistry)) {
-    if (!schema || typeof schema !== "object") continue
-    const discriminatorName = (schema as any).discriminator?.propertyName
-    if (!discriminatorName || !Array.isArray((schema as any).oneOf)) continue
+    if (!isJsonObject(schema)) continue
+    const discriminatorName = schema.discriminator?.propertyName
+    if (!discriminatorName || !Array.isArray(schema.oneOf)) continue
 
-    const oneOfSchemas = (schema as any).oneOf as any[]
+    const oneOfSchemas = schema.oneOf
     const matchesOneOf = oneOfSchemas.some(
       (part) => typeof part?.$ref === "string" && isCurrent(part.$ref)
     )
 
-    const mappingValues = Object.values(
-      (schema as any).discriminator?.mapping ?? {}
-    )
+    const mappingValues = Object.values(schema.discriminator?.mapping ?? {})
     const matchesMapping = mappingValues.some(
       (value) => typeof value === "string" && isCurrent(value)
     )
@@ -2544,7 +2539,7 @@ function buildZodObjectExpr(
     const key = formatZodPropertyName(propName, currentSchemaName)
     const isRequired = requiredProps.has(propName)
     const baseExpr = getZodExprFromSchema(
-      propSchema as any,
+      propSchema,
       options,
       nameMap,
       schemaRegistry,
@@ -2564,7 +2559,7 @@ function buildZodObjectExpr(
       options.optionalType !== "nullable"
         ? applyDefaultModifier(
             withOptional,
-            propSchema as any,
+            propSchema,
             options.optionalType === "nullish" || baseExpr.acceptsNull === true,
             {
               options,

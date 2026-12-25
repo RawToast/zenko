@@ -194,9 +194,7 @@ type OperationCall<
             InferZodInput<NonNullable<Op["request"]>>
           >
         ) => Promise<TreatyResultFor<Op, Meta>>
-      : (
-          req?: TreatyRequest<PathArg<Op>, unknown>
-        ) => Promise<TreatyResultFor<Op, Meta>>
+      : (req?: TreatyRequest<PathArg<Op>>) => Promise<TreatyResultFor<Op, Meta>>
 
 /** @experimental */
 export type TreatyOperationsClient<

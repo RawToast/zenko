@@ -3,6 +3,7 @@ import { describe, expect, it } from "bun:test"
 import { tictactoeYamlPath } from "@zenko/specs"
 import type { OpenAPISpec } from "../../zenko"
 import { toCamelCase } from "../../utils/string-utils"
+import { readSpecObject } from "../../utils/read-spec-object"
 import { parseYaml } from "../../utils/yaml"
 import { parseOperations } from "../operation-parser"
 
@@ -179,9 +180,39 @@ describe("parseOperations", () => {
     })
   })
 
+  it("ignores path-level x- extension entries in paths and webhooks", () => {
+    const spec = readSpecObject({
+      openapi: "3.1.0",
+      info: { title: "t", version: "1" },
+      paths: {
+        "x-source": null,
+        "/pets": {
+          get: {
+            operationId: "listPets",
+            responses: { "200": { description: "ok" } },
+          },
+        },
+      },
+      webhooks: {
+        "x-meta": "ignored",
+        onEvent: {
+          post: {
+            operationId: "onEvent",
+            responses: { "204": { description: "ok" } },
+          },
+        },
+      },
+    })
+    const operations = parseOperations(spec)
+    expect(operations.map((op) => op.operationId)).toEqual(
+      expect.arrayContaining(["listPets", "onEvent"])
+    )
+    expect(operations).toHaveLength(2)
+  })
+
   it("preserves success and error response status maps for tictactoe getSquare", () => {
     const yaml = fs.readFileSync(tictactoeYamlPath, "utf8")
-    const spec = parseYaml(yaml) as OpenAPISpec
+    const spec = parseYaml(yaml)
     const nameMap = new Map<string, string>()
     if (spec.components?.schemas) {
       for (const name of Object.keys(spec.components.schemas)) {

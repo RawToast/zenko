@@ -19,6 +19,12 @@ type ZodSchema<T = unknown> = { parse: (json: unknown) => T }
 type LoginCredentialsInput = z.input<typeof LoginCredentials>
 type FeedbackFormInput = z.input<typeof FeedbackForm>
 
+function uploadBlob(value: unknown): Blob {
+  if (!(value instanceof Blob))
+    throw new TypeError("Expected a Blob for file upload")
+  return value
+}
+
 export class AuthClientFetch {
   private baseUrl: string
 
@@ -105,7 +111,7 @@ export class AuthClientFetch {
     const validated = AvatarUpload.parse(upload)
 
     const formData = new FormData()
-    formData.append("image", validated.image as Blob)
+    formData.append("image", uploadBlob(validated.image))
     if (validated.cropX !== undefined) {
       formData.append("cropX", String(validated.cropX))
     }
@@ -140,7 +146,7 @@ export class AuthClientFetch {
       formData.append("website", validated.website)
     }
     if (validated.avatar !== undefined) {
-      formData.append("avatar", validated.avatar as Blob)
+      formData.append("avatar", uploadBlob(validated.avatar))
     }
     if (validated.location !== undefined) {
       formData.append("location", validated.location)
@@ -166,11 +172,11 @@ export class AuthClientFetch {
     formData.append("category", validated.category)
     formData.append("message", validated.message)
     if (validated.screenshot !== undefined) {
-      formData.append("screenshot", validated.screenshot as Blob)
+      formData.append("screenshot", uploadBlob(validated.screenshot))
     }
     if (validated.attachments !== undefined) {
       validated.attachments.forEach((file, index) => {
-        formData.append(`attachments[${index}]`, file as Blob)
+        formData.append(`attachments[${index}]`, uploadBlob(file))
       })
     }
     if (validated.contactEmail !== undefined) {

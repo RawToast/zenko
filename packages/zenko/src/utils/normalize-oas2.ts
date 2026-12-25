@@ -1,3 +1,4 @@
+import { readSpecObject } from "./read-spec-object"
 import type { OpenAPISpec, SchemaVersion } from "../zenko"
 
 const DEFAULT_MEDIA_TYPE = "application/json"
@@ -80,12 +81,12 @@ export function normalizeOas2ToOas3(spec: OpenAPISpec): OpenAPISpec {
 
   const components = ensureObject(cloned, "components")
   components.schemas = {
-    ...(cloned.definitions as JsonObject | undefined),
-    ...(components.schemas as JsonObject | undefined),
+    ...asObject(cloned.definitions),
+    ...asObject(components.schemas),
   }
   components.securitySchemes = convertSecurityDefinitions(
     cloned.securityDefinitions,
-    components.securitySchemes as JsonObject | undefined
+    asObject(components.securitySchemes)
   )
 
   if (isPlainObject(cloned.paths)) {
@@ -110,7 +111,7 @@ export function normalizeOas2ToOas3(spec: OpenAPISpec): OpenAPISpec {
   delete cloned.produces
   cloned.openapi = cloned.openapi ?? "3.0.0"
 
-  return rewriteOas2Keywords(cloned) as OpenAPISpec
+  return readSpecObject(rewriteOas2Keywords(cloned))
 }
 
 function normalizePathItem(
@@ -248,7 +249,7 @@ function mergeOas2Parameters(
       isPlainObject(parameter) &&
       typeof parameter.in === "string" &&
       typeof parameter.name === "string"
-        ? `${String(parameter.in)}:${String(parameter.name)}`
+        ? `${parameter.in}:${parameter.name}`
         : `unkeyed:${unkeyedIndex++}`
     merged.set(key, parameter)
   }
